@@ -498,3 +498,9 @@ body.v-home.th-gold .warnbtn { color:#d4af5f!important }
 .tab-stat b { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #34c759; margin-right: 6px; vertical-align: 1px; }
 .tab-stat.bad b { background: #ff3b30; } .tab-stat.bad span:last-child { color: #ff3b30; }
 @media (max-width: 700px) { .tab-stat { display: none; } }
+
+/* 1.7.2: Version ganz rechts in der Fußleiste, senkrecht mittig; Hermes-Symbol wieder mittig in voller Größe */
+.tabbar .hermes { align-items: center; padding-top: 0; }
+.tabbar .hermes img { width: 44px; height: 44px; border-radius: 11px; }
+.tab-ver { left: auto; right: 16px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; text-align: right; font-size: 11px; line-height: 14px; }
+@media (max-width: 700px) { .tab-ver { display: none; } }
