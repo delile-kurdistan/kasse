@@ -426,35 +426,86 @@ function printLabel(r) {
   setTimeout(() => st.remove(), 1500);
 }
 
-/* ---------- Ruhebildschirm: nach 1 Minute ohne Bedienung läuft das Logo-Video ---------- */
-let idleTimer = 0;
-function showIdle() {
+/* ---------- Bildschirmschoner: einstellbar unter Administration › Einstellungen › Bildschirmschoner ---------- */
+let idleTimer = 0, idleUrl = null;
+async function showIdle(test) {
   if ($('#idle')) return;
-  const v = h('video', { src: 'media/idle.mp4', autoplay: true, loop: true, muted: true, playsInline: true });
-  v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
-  const o = h('div', { id: 'idle' }, v, h('span', null, 'Zum Fortfahren tippen'));
-  /* Der erste Tipp beendet nur den Ruhebildschirm. Er wird vollständig abgefangen,
+  if (!test && (!S.ops.idleOn || $('#modals').children.length && S.view !== 'home')) { armIdle(); return; }
+  let media = null;
+  try { media = await DB.getSetting('idleMedia', null); } catch (e) { media = null; }
+  if (idleUrl) { URL.revokeObjectURL(idleUrl); idleUrl = null; }
+  let el;
+  if (media && media.blob && /^image\//.test(media.type)) { idleUrl = URL.createObjectURL(media.blob); el = h('img', { src: idleUrl, alt: '' }); }
+  else {
+    if (media && media.blob) idleUrl = URL.createObjectURL(media.blob);
+    el = h('video', { src: idleUrl || 'media/idle.mp4', autoplay: true, loop: true, muted: true, playsInline: true });
+    el.setAttribute('playsinline', ''); el.setAttribute('muted', '');
+  }
+  el.className = 'idle-media ' + (S.ops.idleFit === 'contain' ? 'contain' : 'cover');
+  const o = h('div', { id: 'idle' }, el, S.ops.idleHint ? h('span', null, 'Zum Fortfahren tippen') : null);
+  /* Der erste Tipp beendet nur den Bildschirmschoner. Er wird vollständig abgefangen,
      damit darunter nichts ausgelöst wird; erst nach kurzer Sperre ist die Kasse wieder bedienbar. */
   let closing = false;
   const swallow = (e) => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); };
   const end = (e) => {
     swallow(e);
     if (closing) return; closing = true;
-    v.pause(); o.classList.add('closing');
+    if (el.pause) el.pause();
+    o.classList.add('closing');
     setTimeout(() => {
       o.remove(); armIdle();
-      if (S.view === 'sale' && !S.cart.items.length && S.staff.length) { S.user = null; go('home'); }
+      if (!test && S.ops.idleHome && S.view === 'sale' && !S.cart.items.length && S.staff.length) { S.user = null; go('home'); }
     }, 450);
   };
   ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchmove'].forEach((ev) => o.addEventListener(ev, swallow, { passive: false }));
   o.addEventListener('touchend', end, { passive: false });
   o.addEventListener('click', end);
   document.body.append(o);
-  const pr = v.play(); if (pr && pr.catch) pr.catch(() => {});
+  if (el.play) { const pr = el.play(); if (pr && pr.catch) pr.catch(() => {}); }
 }
-function armIdle() { clearTimeout(idleTimer); idleTimer = setTimeout(showIdle, 60000); }
+function armIdle() {
+  clearTimeout(idleTimer);
+  if (S.ops && S.ops.idleOn === false) return;
+  idleTimer = setTimeout(() => showIdle(false), Math.max(15, (S.ops && S.ops.idleSec) || 60) * 1000);
+}
 ['pointerdown', 'keydown', 'touchstart'].forEach((ev) => document.addEventListener(ev, armIdle, { passive: true }));
 armIdle();
+
+/* Einstellungsseite für den Bildschirmschoner */
+async function idleSettingsEl() {
+  const o = S.ops, save = async (full) => { await DB.setSetting('ops', o); armIdle(); if (full) render(); };
+  let media = null; try { media = await DB.getSetting('idleMedia', null); } catch (e) { media = null; }
+  const pick = () => {
+    const inp = h('input', { type: 'file', accept: 'video/mp4,video/quicktime,video/*,image/*' });
+    inp.addEventListener('change', async () => {
+      const f = inp.files[0]; if (!f) return;
+      if (f.size > 60 * 1048576) return info('Datei zu groß', 'Bitte ein Video oder Bild mit höchstens 60 MB wählen. Kurze Videos (10 bis 20 Sekunden) laufen am flüssigsten.');
+      try { await DB.setSetting('idleMedia', { blob: f, type: f.type || 'video/mp4', name: f.name, size: f.size }); toast('Eigenes Motiv gespeichert'); render(); }
+      catch (e) { info('Speichern nicht möglich', 'Das Motiv konnte nicht gespeichert werden: ' + (e.message || e)); }
+    });
+    inp.click();
+  };
+  const times = [[30, '30 Sek.'], [60, '1 Min.'], [120, '2 Min.'], [300, '5 Min.'], [600, '10 Min.']];
+  return h('div', null,
+    h('div', { class: 'card' }, fToggle('Bildschirmschoner einschalten', o.idleOn, (v) => { o.idleOn = v; save(true); })),
+    o.idleOn ? [
+      h('div', { class: 'sect-title' }, 'STARTET NACH'),
+      h('div', { class: 'card' }, fSeg('', times.map(([v, l]) => ({ v, l })), o.idleSec, (v) => { o.idleSec = v; save(true); })),
+      hint('So lange muss die Kasse unberührt bleiben, bis der Bildschirmschoner startet.'),
+      h('div', { class: 'sect-title' }, 'DARSTELLUNG'),
+      h('div', { class: 'card' },
+        fSeg('', [{ v: 'cover', l: 'Vollbild ohne Rand' }, { v: 'contain', l: 'Ganzes Motiv mit Rand' }], o.idleFit, (v) => { o.idleFit = v; save(true); }),
+        fToggle('Hinweis „Zum Fortfahren tippen“ anzeigen', o.idleHint, (v) => { o.idleHint = v; save(); }),
+        fToggle('Danach zurück zur Profilauswahl', o.idleHome, (v) => { o.idleHome = v; save(); })),
+      hint('„Vollbild ohne Rand“ schneidet das Motiv an den Seiten etwas ab. „Zurück zur Profilauswahl“ gilt nur, wenn kein Verkauf begonnen wurde.'),
+      h('div', { class: 'sect-title' }, 'MOTIV'),
+      h('div', { class: 'card' },
+        h('div', { class: 'row' }, h('span', { class: 'grow' }, media ? 'Eigenes Motiv: ' + (media.name || 'Datei') : 'Mitgeliefertes Friseurmobil-Logo-Video'), media && h('span', { class: 'muted' }, (media.size / 1048576).toFixed(1).replace('.', ',') + ' MB')),
+        h('button', { class: 'row tap', onclick: pick }, h('span', { class: 'grow link-text' }, 'Eigenes Video oder Bild wählen …')),
+        media && h('button', { class: 'row tap', onclick: async () => { await DB.setSetting('idleMedia', null); toast('Wieder das mitgelieferte Video'); render(); } }, h('span', { class: 'grow link-text' }, 'Zurück zum mitgelieferten Video'))),
+      hint('Ein eigenes Motiv wird nur auf diesem iPad gespeichert und ist nicht in der Sicherung enthalten.'),
+      h('button', { class: 'btn block', onclick: () => showIdle(true) }, 'Jetzt ansehen (Vorschau)')] : hint('Der Bildschirmschoner ist ausgeschaltet. Der Bildschirm bleibt dann so lange an, wie es am iPad unter Einstellungen › Anzeige & Helligkeit › Automatische Sperre eingestellt ist.'));
+}
 
 window.EXTRA_VIEWS = { profile: viewProfile, dashboard: viewDashboard, help: viewHelp, approvals: viewApprovals };
 boot();
