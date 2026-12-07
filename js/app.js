@@ -1,0 +1,1069 @@
+/* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
+'use strict';
+
+const APP_VERSION = '1.0.0';
+const SLOTS = 18; // 6 Spalten x 3 Zeilen
+const VAT_RATES = [0, 7, 19];
+const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
+
+/* ---------- Hilfsfunktionen ---------- */
+const $ = (s, r) => (r || document).querySelector(s);
+function h(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  if (attrs) for (const k in attrs) {
+    const v = attrs[k];
+    if (v == null || v === false) continue;
+    if (k === 'class') e.className = v;
+    else if (k === 'style') Object.assign(e.style, v);
+    else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k in e) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  for (const c of kids.flat(Infinity)) {
+    if (c == null || c === false || c === '') continue;
+    e.append(c.nodeType ? c : document.createTextNode(String(c)));
+  }
+  return e;
+}
+const SVG = {
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>',
+  x: '<path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>',
+  back: '<path d="M19 12H5m6-6l-6 6 6 6" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>',
+  note: '<path d="M6 3h12v15l-2 3-2-3-2 3-2-3-2 3-2-3z" fill="currentColor"/><path d="M8.5 7.5h7M8.5 10.5h7M8.5 13.5h4" stroke="#0b0b0c" stroke-width="1.3" stroke-linecap="round"/>',
+  percent: '<circle cx="12" cy="12" r="10" fill="currentColor"/><path d="M8 16l8-8" stroke="#0b0b0c" stroke-width="1.8" stroke-linecap="round"/><circle cx="8.6" cy="8.6" r="1.7" fill="none" stroke="#0b0b0c" stroke-width="1.5"/><circle cx="15.4" cy="15.4" r="1.7" fill="none" stroke="#0b0b0c" stroke-width="1.5"/>',
+  gift: '<path d="M3 9h18v4H3zM5 13h14v8H5z" fill="currentColor"/><path d="M12 9v12" stroke="#0b0b0c" stroke-width="1.6"/><path d="M12 8.5c-1-3-5-4-5-1.5S10 9 12 8.5zm0 0c1-3 5-4 5-1.5S14 9 12 8.5z" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  folder: '<path d="M3 6h7l2 2h9v11H3z" fill="currentColor"/>',
+  grid: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" fill="currentColor"/>',
+  pct: '<path d="M7 18L17 6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="7.5" cy="7.5" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16.5" cy="16.5" r="2.5" fill="none" stroke="currentColor" stroke-width="2"/>',
+  keys: '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 9h2m2 0h2m2 0h2M7 12h2m2 0h2m2 0h2M7 15h10" stroke="currentColor" stroke-width="1.6"/>',
+  cal: '<rect x="3" y="5" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 9h18M8 3v4M16 3v4" stroke="currentColor" stroke-width="2"/><path d="M8.5 14.5l2.5 2.5 4.5-4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  book: '<path d="M6 3h12v18H6z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 7h6M9 11h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M4 7h2m-2 5h2m-2 5h2" stroke="currentColor" stroke-width="2"/>',
+  drive: '<rect x="3" y="7" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M17 9h4v6h-4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 10v4m-2-2l2 2 2-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8.5 12l2.5 2.5 4.5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  gear: '<circle cx="12" cy="12" r="3.2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M18.7 5.3l-2.1 2.1M7.4 16.6l-2.1 2.1" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  plus: '<path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
+  list: '<path d="M8 7h12M8 12h12M8 17h12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="4" cy="7" r="1.2" fill="currentColor"/><circle cx="4" cy="12" r="1.2" fill="currentColor"/><circle cx="4" cy="17" r="1.2" fill="currentColor"/>',
+  play: '<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 8.5l5 3.5-5 3.5z" fill="currentColor"/>',
+  warn: '<path d="M12 3l10 18H2z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M12 10v5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="12" cy="18" r="1.1" fill="currentColor"/>',
+  lock: '<rect x="5" y="10" width="14" height="10" rx="2" fill="currentColor"/><path d="M8 10V7a4 4 0 018 0v3" fill="none" stroke="currentColor" stroke-width="2"/>',
+  del: '<path d="M9 5h11v14H9l-6-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>'
+};
+function icon(name, cls) {
+  const s = h('span', { class: 'ic ' + (cls || '') });
+  s.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + SVG[name] + '</svg>'; // nur feste Symbole, nie Benutzereingaben
+  return s;
+}
+const pad2 = (n) => String(n).padStart(2, '0');
+function fmt(c) {
+  const neg = c < 0; c = Math.abs(Math.round(c));
+  const e = Math.floor(c / 100).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return (neg ? '-' : '') + '€ ' + e + ',' + pad2(c % 100);
+}
+const num = (c) => (c / 100).toFixed(2).replace('.', ',');
+function parseAmount(s) {
+  s = String(s == null ? '' : s).trim().replace(/[€\s]/g, '');
+  if (s === '') return null;
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const v = Number(s);
+  return isFinite(v) && v >= 0 ? Math.round(v * 100) : null;
+}
+const dDate = (ts) => { const d = new Date(ts); return pad2(d.getDate()) + '-' + pad2(d.getMonth() + 1) + '-' + d.getFullYear(); };
+const dTime = (ts) => { const d = new Date(ts); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); };
+const dShort = (ts) => { const d = new Date(ts); return pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1) + '.'; };
+const dISO = (ts) => { const d = new Date(ts); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const shortOf = (name) => (name || '?').replace(/[^A-Za-zÄÖÜäöü0-9]/g, '').slice(0, 2).toUpperCase() || '?';
+
+/* ---------- Zustand ---------- */
+const S = {
+  products: [], discounts: [], company: {}, ops: {}, register: {}, tse: {}, layout: null, lastBackup: 0,
+  view: 'home', cart: newCart(), group: 'root', page: 0,
+  sel: {}, edGroup: 'root', edPage: 0, moving: null, repMode: 'tag', repSel: null, setTab: 'beleg'
+};
+function newCart() { return { items: [], saleDisc: null, notes: [], voucher: 0 }; }
+function defaults() {
+  return {
+    company: { name: 'Friseurmobil Cut & Drive UG (haftungsbeschränkt)', street: 'Hagelstr. 2', zip: '45731', city: 'Waltrop', country: 'Deutschland', taxNo: '', vatId: '', contact: 'www.friseurmobil.de', header: '', footer: 'Vielen Dank für Ihren Besuch!', logo: '' },
+    ops: { cash: true, card: false, change: true, instant: false },
+    register: { kasseId: '1' },
+    tse: { provider: 'none', fiskaly: { baseUrl: '', tssId: '', clientId: '' } }
+  };
+}
+function emptyPage() { return new Array(SLOTS).fill(null); }
+function emptyLayout() { return { groups: { root: { name: 'Hauptseite', pages: [emptyPage()] } } }; }
+
+async function loadState() {
+  const def = defaults();
+  S.products = await DB.all('products');
+  S.discounts = await DB.all('discounts');
+  S.company = Object.assign(def.company, await DB.getSetting('company', {}));
+  S.ops = Object.assign(def.ops, await DB.getSetting('ops', {}));
+  S.register = Object.assign(def.register, await DB.getSetting('register', {}));
+  const t = await DB.getSetting('tse', {});
+  S.tse = Object.assign(def.tse, t, { fiskaly: Object.assign(def.tse.fiskaly, t.fiskaly || {}) });
+  S.layout = await DB.getSetting('layout', null) || emptyLayout();
+  S.lastBackup = await DB.getSetting('lastBackup', 0);
+  TSE.configure(S.tse);
+}
+const saveLayout = () => DB.setSetting('layout', S.layout);
+const product = (id) => S.products.find((p) => p.id === id);
+const discount = (id) => S.discounts.find((d) => d.id === id);
+
+/* Erstausstattung: Produkte, Rabatte und Verkaufsansicht wie im Video erkannt.
+   Preis null = Preis wird beim Verkauf abgefragt. */
+async function seed() {
+  const SH = { herren: 'HH', damen: 'DH', waschen: 'WA', wachsg: 'WG', wachs: 'WAX', bart: 'BA', bartf: 'BF', shampoo: 'SN', tru: 'TRU', cola: 'CC', zero: 'CZ', capri: 'CS', damenkf: 'DK', dauer: 'DW', durst: 'DM', ansatz: 'AF' };
+  const P = (id, name, price, color, vat) => ({ id, name, bon: '', price, vat: vat == null ? 19 : vat, short: SH[id] || shortOf(name), shortSet: !!SH[id], color: color || COLORS[0], img: '' });
+  const products = [
+    P('herren', 'Herren Haarschnitt', 1700, COLORS[6]), P('bart', 'Bart', 1200, COLORS[2]), P('augen', 'Augenbrauen', 1000, COLORS[8]),
+    P('waschen', 'Waschen', null, COLORS[5]), P('damen', 'Damen Haarschnitt', null, COLORS[3]), P('parfum', 'Parfüm', null, COLORS[7]),
+    P('wachsg', 'Wachs Gesicht', null, COLORS[4]), P('bartf', 'Bart färben', null, COLORS[9]), P('shampoo', 'Shampoo Novon', null, COLORS[6]),
+    P('wachs', 'Wachs', null, COLORS[1]), P('tru', 'TRU Prof. Schaum', null, COLORS[0]), P('mobil', 'Mobil', null, COLORS[4]),
+    P('ansatz', 'Ansatz-Färbung', null), P('damenkf', 'Damen Komplettfärbung', null), P('dauer', 'Dauerwelle komplett', null),
+    P('capri', 'Capri Sun', null, COLORS[2]), P('cola', 'Coca Cola 0,2', 150, COLORS[1]), P('zero', 'Cola Zero', null, COLORS[9]), P('durst', 'Durstlöscher Multi', null, COLORS[3])
+  ];
+  const D = (id, name, type, value, single) => ({ id, name, bon: '', type, value, single });
+  const discounts = [
+    D('r1', '1 € Rabatt', 'amount', 100, true), D('r2', '2 € Rabatt', 'amount', 200, true), D('r5', '5 € Rabatt', 'amount', 500, true),
+    D('halb', 'Halber Preis', 'percent', 50, true), D('m10', 'Minus 10 Prozent', 'percent', 10, false)
+  ];
+  const p = (id) => ({ t: 'p', id }), d = (id) => ({ t: 'd', id }), f = (fn) => ({ t: 'f', fn });
+  const layout = emptyLayout();
+  layout.groups.root.pages[0] = [
+    p('herren'), p('bart'), p('augen'), p('waschen'), p('damen'), p('parfum'),
+    p('wachsg'), p('bartf'), p('shampoo'), p('wachs'), p('tru'), { t: 'g', id: 'getraenke' },
+    f('note'), d('r1'), d('r2'), d('r5'), f('voucher'), p('mobil')
+  ];
+  const gp = emptyPage(); ['capri', 'cola', 'zero', 'durst'].forEach((id, i) => { gp[i] = p(id); });
+  layout.groups.getraenke = { name: 'Getränke', pages: [gp] };
+  for (const x of products) await DB.put('products', x);
+  for (const x of discounts) await DB.put('discounts', x);
+  await DB.setSetting('layout', layout);
+  await DB.setSetting('seeded', Date.now());
+}
+
+/* ---------- Dialoge ---------- */
+function modal(el, o) {
+  o = o || {};
+  const wrap = h('div', { class: 'overlay' });
+  wrap.append(h('div', { class: 'dialog ' + (o.size || '') }, el));
+  const close = () => wrap.remove();
+  if (o.dismiss !== false) wrap.addEventListener('click', (e) => { if (e.target === wrap) { close(); if (o.onDismiss) o.onDismiss(); } });
+  $('#modals').append(wrap);
+  return close;
+}
+function ask(title, text, buttons) {
+  return new Promise((res) => {
+    let close;
+    const el = h('div', { class: 'alert' }, h('h3', null, title), text && h('p', null, text),
+      h('div', { class: 'alert-btns' }, buttons.map((b) => h('button', { class: b.cls || '', onclick: () => { close(); res(b.value); } }, b.label))));
+    close = modal(el, { size: 'small', onDismiss: () => res(null) });
+  });
+}
+const info = (t, x) => ask(t, x, [{ label: 'OK', value: true, cls: 'strong' }]);
+const confirmBox = (t, x, yes, danger) => ask(t, x, [{ label: yes || 'OK', value: true, cls: danger ? 'danger' : 'strong' }, { label: 'Abbrechen', value: false }]);
+function toast(msg, action) {
+  const t = h('div', { class: 'toast' }, h('span', null, msg), action && h('button', { onclick: () => { t.remove(); action.fn(); } }, action.label));
+  $('#toasts').replaceChildren(t);
+  setTimeout(() => t.remove(), action ? 6000 : 2600);
+}
+function promptText(title, initial, placeholder) {
+  return new Promise((res) => {
+    let close;
+    const inp = h('input', { type: 'text', value: initial || '', placeholder: placeholder || '', class: 'prompt-input', autocomplete: 'off' });
+    const ok = () => { close(); res(inp.value.trim()); };
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') ok(); });
+    const el = h('div', { class: 'alert' }, h('h3', null, title), inp,
+      h('div', { class: 'alert-btns' }, h('button', { class: 'strong', onclick: ok }, 'Fertig'), h('button', { onclick: () => { close(); res(null); } }, 'Abbrechen')));
+    close = modal(el, { size: 'small', onDismiss: () => res(null) });
+    setTimeout(() => inp.focus(), 50);
+  });
+}
+function pickList(title, items) {
+  return new Promise((res) => {
+    let close;
+    const el = h('div', { class: 'picker' },
+      h('div', { class: 'dlg-head' }, h('span', null, title), h('button', { class: 'dlg-x', onclick: () => { close(); res(null); } }, icon('x'))),
+      h('div', { class: 'picker-list' }, items.length ? items.map((it) => h('button', { class: 'picker-item' + (it.danger ? ' danger' : ''), onclick: () => { close(); res(it.value); } }, it.thumb, h('span', null, it.label), it.right && h('em', null, it.right)))
+        : h('p', { class: 'empty' }, 'Keine Einträge vorhanden.')));
+    close = modal(el, { size: 'medium', onDismiss: () => res(null) });
+  });
+}
+/* Ziffernblock mit Eingabe als Text ("12,5") */
+function makeEntry(onChange) {
+  let s = '';
+  const set = (v) => { s = v; onChange(s); };
+  const key = (k) => {
+    if (k === 'back') return set(s.slice(0, -1));
+    if (k === ',') { if (!s.includes(',')) set((s || '0') + ','); return; }
+    if (s.includes(',') && s.split(',')[1].length >= 2) return;
+    if (s.replace(',', '').length >= 7) return;
+    set(s === '0' ? k : s + k);
+  };
+  const pad = h('div', { class: 'numpad' }, ['7', '8', '9', '4', '5', '6', '1', '2', '3', '0', ',', 'back'].map((k) =>
+    h('button', { class: 'key', onclick: () => key(k) }, k === 'back' ? icon('del') : k)));
+  return { pad, set, get: () => s, cents: () => parseAmount(s) };
+}
+function amountPad(title, sub) {
+  return new Promise((res) => {
+    let close;
+    const disp = h('div', { class: 'pad-display' }, '€');
+    const entry = makeEntry((s) => { disp.textContent = '€ ' + s; });
+    const el = h('div', { class: 'padbox' },
+      h('div', { class: 'dlg-head' }, h('button', { class: 'link', onclick: () => { close(); res(null); } }, 'Abbrechen'), h('span', null, title),
+        h('button', { class: 'link strong', onclick: () => { const c = entry.cents(); if (c == null) return; close(); res(c); } }, 'Fertig')),
+      sub && h('div', { class: 'pad-sub' }, sub), disp, entry.pad);
+    close = modal(el, { size: 'pad', onDismiss: () => res(null) });
+  });
+}
+/* Datei bereitstellen: Der Knopf löst Teilen/Sichern direkt in der Berührung aus (wichtig für iPadOS). */
+function fileReady(name, blob, text) {
+  const file = new File([blob], name, { type: blob.type });
+  const canShare = !!(navigator.canShare && navigator.canShare({ files: [file] }));
+  let close;
+  const download = () => {
+    const a = h('a', { href: URL.createObjectURL(blob), download: name });
+    document.body.append(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+  };
+  const el = h('div', { class: 'alert' }, h('h3', null, 'Datei ist bereit'), h('p', { class: 'fname' }, name), text && h('p', null, text),
+    h('div', { class: 'alert-btns' },
+      canShare && h('button', { class: 'strong', onclick: async () => { try { await navigator.share({ files: [file] }); close(); } catch (e) { if (e.name !== 'AbortError') download(); } } }, 'Teilen / In Dateien sichern'),
+      h('button', { class: canShare ? '' : 'strong', onclick: () => { download(); } }, 'Herunterladen'),
+      h('button', { onclick: () => close() }, 'Schließen')));
+  close = modal(el, { size: 'small' });
+}
+function printEl(el) {
+  $('#print').replaceChildren(el.cloneNode(true));
+  window.print();
+}
+
+/* ---------- Navigation ---------- */
+let renderToken = 0;
+async function render() {
+  const my = ++renderToken;
+  const views = { home: viewHome, sale: viewSale, sales: viewSales, admin: viewAdmin, products: viewProducts, discounts: viewDiscounts, layout: viewLayout, reports: viewReports, backup: viewBackup, audit: viewAudit, settings: viewSettings };
+  let el;
+  try { el = await views[S.view](); }
+  catch (e) { console.error(e); el = h('div', { class: 'page' }, h('p', { class: 'empty' }, 'Fehler: ' + (e.message || e)), h('button', { class: 'btn', onclick: () => go('home') }, 'Zum Hauptmenü')); }
+  if (my !== renderToken) return;
+  document.body.className = 'v-' + S.view;
+  $('#app').replaceChildren(el);
+}
+function go(view) { S.view = view; return render(); }
+
+/* ---------- Hauptmenü ---------- */
+async function viewHome() {
+  const warnings = [];
+  const st = await TSE.provider().status();
+  if (!st.ok) warnings.push('TSE nicht angebunden: Belege werden gespeichert, aber nicht signiert. Die Kasse ist so nicht für den Echtbetrieb mit Bargeld zugelassen (KassenSichV).');
+  const days = S.lastBackup ? Math.floor((Date.now() - S.lastBackup) / 864e5) : null;
+  if (days == null) warnings.push('Es wurde noch keine Sicherung erstellt (Administration › Sicherung).');
+  else if (days >= 7) warnings.push('Die letzte Sicherung ist ' + days + ' Tage alt.');
+  return h('div', { class: 'home' },
+    h('div', { class: 'home-main' },
+      S.company.logo ? h('img', { class: 'home-logo', src: S.company.logo, alt: '' }) : h('div', { class: 'wordmark' }, h('span', null, 'Friseurmobil'), h('b', null, 'Kasse')),
+      h('div', { class: 'home-meta' }, 'Version ' + APP_VERSION + ' · Kasse ' + S.register.kasseId),
+      h('button', { class: 'btn big', onclick: () => { S.group = 'root'; S.page = 0; go('sale'); } }, icon('play'), 'Verkauf starten'),
+      h('button', { class: 'btn outline', onclick: () => go('sales') }, icon('list'), 'Verkäufe vom ' + dShort(Date.now())),
+      warnings.length ? h('button', { class: 'warnbtn', onclick: () => info('Hinweise', warnings.join('\n\n')) }, icon('warn'), warnings.length + (warnings.length === 1 ? ' Hinweis' : ' Hinweise')) : null),
+    tabbar('home'));
+}
+function tabbar(active) {
+  return h('nav', { class: 'tabbar' },
+    h('button', { class: active === 'home' ? 'on' : '', onclick: () => go('home') }, icon('play'), 'Verkauf'),
+    h('button', { class: active === 'admin' ? 'on' : '', onclick: () => go('admin') }, icon('lock'), 'Administration'));
+}
+
+/* ---------- Verkauf ---------- */
+function calcCart(cart) {
+  const lines = cart.items.map((it) => {
+    const base = it.price * it.qty;
+    let d = 0;
+    if (it.disc) d = it.disc.type === 'percent' ? Math.round(base * it.disc.value / 100) : Math.min(it.disc.value, base);
+    return Object.assign({}, it, { base, discount: d, saleShare: 0, gross: base - d });
+  });
+  const sub = lines.reduce((a, l) => a + l.gross, 0);
+  let sd = 0;
+  if (cart.saleDisc && sub > 0) {
+    sd = cart.saleDisc.type === 'percent' ? Math.round(sub * cart.saleDisc.value / 100) : Math.min(cart.saleDisc.value, sub);
+    let rest = sd;
+    const pos = lines.filter((l) => l.gross > 0);
+    pos.forEach((l, i) => {
+      const share = i === pos.length - 1 ? Math.min(rest, l.gross) : Math.min(rest, l.gross, Math.round(sd * l.gross / sub));
+      l.saleShare = share; l.gross -= share; rest -= share;
+    });
+    sd -= rest;
+  }
+  const by = {};
+  lines.forEach((l) => { by[l.vat] = (by[l.vat] || 0) + l.gross; });
+  const vatRows = Object.keys(by).map(Number).sort((a, b) => a - b).map((r) => {
+    const net = Math.round(by[r] / (1 + r / 100));
+    return { rate: r, net, tax: by[r] - net, gross: by[r] };
+  });
+  return { lines, sub, saleDiscount: sd, total: sub - sd, vatRows };
+}
+function slotInfo(slot) {
+  if (!slot) return null;
+  if (slot.t === 'p') { const p = product(slot.id); return p && { label: p.name, img: p.img, color: p.color, short: p.short || shortOf(p.name) }; }
+  if (slot.t === 'd') { const d = discount(slot.id); return d && { label: d.name, ic: 'percent' }; }
+  if (slot.t === 'g') { const g = S.layout.groups[slot.id]; return g && { label: g.name, ic: 'folder' }; }
+  if (slot.t === 'f') return slot.fn === 'note' ? { label: 'Notiz', ic: 'note' } : { label: 'Gutscheinzahlung', ic: 'gift' };
+  if (slot.t === 'back') return { label: 'Zurück', ic: 'back' };
+  return null;
+}
+function tileEl(slot, onTap, extraCls) {
+  const i = slotInfo(slot);
+  if (!i) return h('button', { class: 'tile free ' + (extraCls || ''), onclick: onTap ? () => onTap(slot) : null }, h('div', { class: 'pic' }), h('div', { class: 'cap' }, ''));
+  const pic = h('div', { class: 'pic' + (i.ic ? ' fn' : '') });
+  if (i.img) pic.style.backgroundImage = 'url(' + JSON.stringify(i.img) + ')';
+  else if (i.ic) pic.append(icon(i.ic));
+  else { pic.style.background = i.color; pic.textContent = i.short; }
+  return h('button', { class: 'tile ' + (extraCls || ''), onclick: () => onTap(slot) }, pic, h('div', { class: 'cap' }, i.label));
+}
+function pageSlots(gid, page) {
+  const g = S.layout.groups[gid] || S.layout.groups.root;
+  const slots = (g.pages[page] || emptyPage()).slice();
+  if (gid !== 'root') slots[SLOTS - 1] = { t: 'back' };
+  return slots;
+}
+function viewSale() {
+  if (!S.layout.groups[S.group]) { S.group = 'root'; S.page = 0; }
+  const c = calcCart(S.cart);
+  const cart = S.cart;
+  const filled = cart.items.length || cart.saleDisc || cart.notes.length || cart.voucher;
+  const left = h('div', { class: 'cart-items' });
+  if (!filled) left.append(h('button', { class: 'endbtn', onclick: () => go('home') }, icon('x'), h('span', null, 'Beenden')));
+  cart.items.forEach((it, idx) => {
+    const p = product(it.pid);
+    const th = h('button', { class: 'thumb', title: it.name + ' entfernen', onclick: () => { cart.items.splice(idx, 1); render(); } });
+    if (p && p.img) th.style.backgroundImage = 'url(' + JSON.stringify(p.img) + ')';
+    else { th.style.background = (p && p.color) || COLORS[0]; th.textContent = (p && p.short) || shortOf(it.name); }
+    if (it.disc) th.append(h('i', { class: 'badge' }, '%'));
+    left.append(th);
+  });
+  if (cart.saleDisc) left.append(h('button', { class: 'chip', onclick: () => { cart.saleDisc = null; render(); } }, cart.saleDisc.name));
+  if (cart.voucher) left.append(h('button', { class: 'chip', onclick: () => { cart.voucher = 0; render(); } }, 'Gutschein ' + fmt(cart.voucher)));
+  cart.notes.forEach((n, idx) => left.append(h('button', { class: 'chip', onclick: () => { cart.notes.splice(idx, 1); render(); } }, 'Notiz: ' + n)));
+  const bar = h('header', { class: 'cartbar' }, left, h('div', { class: 'total' }, fmt(c.total)),
+    cart.items.length ? h('button', { class: 'paybtn', 'aria-label': 'Verkauf abschließen', onclick: checkout }, icon('check')) : null);
+  const g = S.layout.groups[S.group];
+  const grid = h('div', { class: 'grid' }, pageSlots(S.group, S.page).map((s) => tileEl(s, saleTap)));
+  const nav = g.pages.length > 1 ? h('div', { class: 'pagenav' },
+    h('button', { disabled: S.page === 0, onclick: () => { S.page--; render(); } }, '‹ Vorherige Seite'),
+    h('span', null, (S.group !== 'root' ? g.name + ' · ' : '') + 'Seite ' + (S.page + 1) + ' von ' + g.pages.length),
+    h('button', { disabled: S.page >= g.pages.length - 1, onclick: () => { S.page++; render(); } }, 'Nächste Seite ›')) : null;
+  return h('div', { class: 'sale' }, bar, grid, nav);
+}
+async function saleTap(slot) {
+  if (!slot) return;
+  const cart = S.cart;
+  if (slot.t === 'back') { S.group = 'root'; S.page = 0; return render(); }
+  if (slot.t === 'g') { S.group = slot.id; S.page = 0; return render(); }
+  if (slot.t === 'p') {
+    const p = product(slot.id); if (!p) return;
+    let price = p.price;
+    if (price == null) { price = await amountPad('Brutto-Preis', p.name); if (price == null) return; }
+    cart.items.push({ pid: p.id, name: p.bon || p.name, price, vat: p.vat, qty: 1, disc: null });
+    if (S.ops.instant) return checkout();
+    return render();
+  }
+  if (slot.t === 'd') {
+    const d = discount(slot.id); if (!d) return;
+    if (!cart.items.length) return toast('Bitte zuerst ein Produkt wählen.');
+    let type = d.type, value = d.value;
+    if (type === 'ask') { value = await amountPad('Rabatt-Betrag', d.name); if (value == null) return; type = 'amount'; }
+    const disc = { name: d.bon || d.name, type, value };
+    if (d.single) cart.items[cart.items.length - 1].disc = disc; else cart.saleDisc = disc;
+    return render();
+  }
+  if (slot.t === 'f' && slot.fn === 'note') {
+    const t = await promptText('Notiz für den Beleg', '', 'Text eingeben');
+    if (t) { cart.notes.push(t); render(); }
+    return;
+  }
+  if (slot.t === 'f' && slot.fn === 'voucher') {
+    if (!cart.items.length) return toast('Bitte zuerst ein Produkt wählen.');
+    const v = await amountPad('Gutscheinzahlung', 'Betrag, der mit Gutschein bezahlt wird');
+    if (v != null) { cart.voucher = v; render(); }
+  }
+}
+
+/* Bezahlen */
+function payDialog(due, methods) {
+  return new Promise((res) => {
+    let close, method = methods[0], given = null;
+    const vGiven = h('div', { class: 'pay-val box' }, ''), vChange = h('div', { class: 'pay-val' }, '');
+    const upd = () => {
+      vGiven.textContent = given == null ? '' : '€ ' + entry.get();
+      vChange.textContent = given != null && given >= due ? fmt(given - due) : '';
+    };
+    const entry = makeEntry((s) => { given = parseAmount(s); upd(); });
+    const notes = [5, 10, 20, 50, 100, 200].map((n) => h('button', { class: 'bill b' + n, onclick: () => entry.set(String(n)) }, h('b', null, n), h('small', null, 'EURO')));
+    const seg = methods.length > 1 ? h('div', { class: 'seg pay-seg' }, methods.map((m) => h('button', { class: m === method ? 'on' : '', onclick: (e) => { method = m; [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); body.classList.toggle('card', m !== 'Bar'); } }, m))) : null;
+    const ok = () => {
+      if (method === 'Bar' && given != null && given < due) { toast('Der gegebene Betrag ist kleiner als die Summe.'); return; }
+      close(); res({ method, given: method === 'Bar' ? (given == null ? due : given) : null });
+    };
+    const body = h('div', { class: 'paygrid' }, entry.pad, h('div', { class: 'bills' }, notes), h('button', { class: 'pay-ok', 'aria-label': 'Bestätigen', onclick: ok }, icon('check')));
+    const el = h('div', { class: 'paybox' },
+      h('div', { class: 'dlg-head' }, h('span', null, 'Gegebenen Betrag eingeben'), h('button', { class: 'dlg-x', 'aria-label': 'Schließen', onclick: () => { close(); res(null); } }, icon('x'))),
+      seg,
+      h('div', { class: 'pay-sum' },
+        h('div', null, h('div', { class: 'pay-val' }, fmt(due)), h('label', null, 'Summe')),
+        h('div', null, vGiven, h('label', null, 'Gegeben')),
+        h('div', null, vChange, h('label', null, 'Rückgeld'))),
+      body);
+    close = modal(el, { size: 'pay', onDismiss: () => res(null) });
+  });
+}
+let paying = false;
+async function checkout() {
+  if (paying || !S.cart.items.length) return;
+  paying = true;
+  try {
+    const c = calcCart(S.cart);
+    const voucher = Math.max(0, Math.min(S.cart.voucher || 0, c.total));
+    const due = c.total - voucher;
+    const methods = [S.ops.cash && 'Bar', S.ops.card && 'Karte'].filter(Boolean);
+    if (!methods.length) methods.push('Bar');
+    let pay = { method: methods[0], given: due };
+    if (due > 0 && !S.ops.instant && (methods.length > 1 || (S.ops.change && methods[0] === 'Bar'))) {
+      pay = await payDialog(due, methods);
+      if (!pay) return;
+    }
+    const payments = [];
+    if (voucher > 0) payments.push({ method: 'Gutschein', amount: voucher });
+    if (due > 0 || !payments.length) payments.push({ method: pay.method, amount: due });
+    const cash = pay.method === 'Bar' && due > 0;
+    const rec = {
+      ts: Date.now(), type: 'sale', kasse: S.register.kasseId, closingId: 0,
+      lines: c.lines.map((l) => ({ pid: l.pid, name: l.name, qty: l.qty, price: l.price, vat: l.vat, base: l.base, discount: l.discount, discName: l.disc ? l.disc.name : '', saleShare: l.saleShare, gross: l.gross })),
+      saleDisc: S.cart.saleDisc ? { name: S.cart.saleDisc.name, amount: c.saleDiscount } : null,
+      notes: S.cart.notes.slice(), total: c.total, vatRows: c.vatRows, payments,
+      given: cash ? pay.given : null, change: cash ? pay.given - due : null, tse: null
+    };
+    await saveReceipt(rec);
+    S.cart = newCart(); S.group = 'root'; S.page = 0;
+    await render();
+    toast('Beleg ' + rec.nr + ' gespeichert' + (rec.change ? ' · Rückgeld ' + fmt(rec.change) : ''), { label: 'Beleg anzeigen', fn: () => showReceipt(rec) });
+  } catch (e) {
+    console.error(e);
+    info('Fehler beim Speichern', 'Der Verkauf konnte nicht gespeichert werden: ' + (e.message || e));
+  } finally { paying = false; }
+}
+/* Beleg speichern und – sofern angebunden – über die TSE absichern. */
+async function saveReceipt(rec) {
+  const prov = TSE.provider();
+  let tx = null, tse = null;
+  try { tx = await prov.startTransaction(rec); }
+  catch (e) { tse = { provider: prov.id, signed: false, error: String(e.message || e) }; }
+  await DB.addReceipt(rec);
+  if (tx) {
+    try { tse = await prov.finishTransaction(tx, rec); }
+    catch (e) { tse = { provider: prov.id, signed: false, error: String(e.message || e) }; }
+  }
+  rec.tse = tse;
+  await DB.put('receipts', rec);
+  return rec;
+}
+async function stornoReceipt(orig) {
+  const rec = {
+    ts: Date.now(), type: 'storno', ref: orig.nr, refId: orig.id, kasse: S.register.kasseId, closingId: 0,
+    lines: orig.lines.map((l) => Object.assign({}, l, { qty: -l.qty, base: -l.base, discount: -l.discount, saleShare: -(l.saleShare || 0), gross: -l.gross })),
+    saleDisc: orig.saleDisc ? { name: orig.saleDisc.name, amount: -orig.saleDisc.amount } : null,
+    notes: ['Storno zu Beleg ' + orig.nr], total: -orig.total,
+    vatRows: orig.vatRows.map((v) => ({ rate: v.rate, net: -v.net, tax: -v.tax, gross: -v.gross })),
+    payments: orig.payments.map((p) => ({ method: p.method, amount: -p.amount })), given: null, change: null, tse: null
+  };
+  await saveReceipt(rec);
+  orig.stornoBy = rec.nr;
+  await DB.put('receipts', orig);
+  return rec;
+}
+
+/* ---------- Belege ---------- */
+function receiptEl(r) {
+  const c = S.company;
+  const row = (a, b, cls) => h('div', { class: 'r-row ' + (cls || '') }, h('span', null, a), h('span', null, b));
+  const el = h('div', { class: 'receipt' });
+  if (c.logo) el.append(h('img', { class: 'r-logo', src: c.logo, alt: '' }));
+  el.append(h('div', { class: 'r-head' }, h('strong', null, c.name), h('div', null, c.street), h('div', null, (c.zip + ' ' + c.city).trim()),
+    c.contact && h('div', null, c.contact), c.taxNo && h('div', null, 'St.-Nr.: ' + c.taxNo), c.vatId && h('div', null, 'USt-IdNr.: ' + c.vatId),
+    c.header && h('div', { class: 'r-pre' }, c.header)));
+  el.append(h('hr'));
+  if (r.type === 'storno') el.append(h('div', { class: 'r-title' }, 'STORNO zu Beleg ' + r.ref));
+  for (const l of r.lines) {
+    el.append(row(l.qty + ' x ' + l.name, fmt(l.base)));
+    if (l.qty !== 1 && l.qty !== -1) el.append(row('   je ' + fmt(l.price), '', 'sub'));
+    if (l.discount) el.append(row('   ' + (l.discName || 'Rabatt'), fmt(-l.discount), 'sub'));
+  }
+  if (r.saleDisc && r.saleDisc.amount) el.append(row(r.saleDisc.name, fmt(-r.saleDisc.amount)));
+  el.append(h('hr'), row('Summe', fmt(r.total), 'r-total'), h('hr'));
+  el.append(h('div', { class: 'r-vat' }, h('span', null, 'USt.'), h('span', null, 'Netto'), h('span', null, 'USt.'), h('span', null, 'Brutto')));
+  for (const v of r.vatRows) el.append(h('div', { class: 'r-vat' }, h('span', null, String(v.rate).replace('.', ',') + ' %'), h('span', null, fmt(v.net)), h('span', null, fmt(v.tax)), h('span', null, fmt(v.gross))));
+  el.append(h('hr'));
+  for (const p of r.payments) el.append(row(p.method, fmt(p.amount)));
+  if (r.given != null && r.change) { el.append(row('Gegeben', fmt(r.given)), row('Rückgeld', fmt(r.change))); }
+  if (r.notes && r.notes.length) { el.append(h('hr')); r.notes.forEach((n) => el.append(h('div', { class: 'r-note' }, n))); }
+  el.append(h('hr'), row('Beleg-Nr.: ' + r.nr, 'Kasse: ' + r.kasse), row('Datum: ' + dDate(r.ts), 'Zeit: ' + dTime(r.ts) + ':' + pad2(new Date(r.ts).getSeconds())));
+  const t = r.tse || {};
+  if (t.signed) {
+    el.append(h('div', { class: 'r-tse' }, 'TSE-Seriennr.: ' + t.serial, h('br'), 'Transaktion: ' + t.txNumber + ' · Signaturzähler: ' + t.signatureCounter, h('br'),
+      'Start: ' + new Date(t.start).toISOString() + ' · Ende: ' + new Date(t.end).toISOString(), h('br'), 'Prüfwert: ' + t.signature));
+  } else el.append(h('div', { class: 'r-tse' }, 'TSE: nicht angebunden – Beleg ohne Signatur' + (t.error ? ' (' + t.error + ')' : '')));
+  if (r.stornoBy) el.append(h('div', { class: 'r-title' }, 'Storniert durch Beleg ' + r.stornoBy));
+  if (c.footer) el.append(h('div', { class: 'r-foot r-pre' }, c.footer));
+  return el;
+}
+function showReceipt(r, onChange) {
+  let close;
+  const body = receiptEl(r);
+  const canStorno = r.type === 'sale' && !r.stornoBy;
+  const el = h('div', { class: 'receipt-dlg' },
+    h('div', { class: 'dlg-head' }, h('span', null, 'Beleg ' + r.nr), h('button', { class: 'dlg-x', onclick: () => close() }, icon('x'))),
+    h('div', { class: 'receipt-scroll' }, body),
+    h('div', { class: 'dlg-foot' },
+      h('button', { class: 'btn', onclick: () => printEl(body) }, 'Drucken'),
+      canStorno && h('button', { class: 'btn danger', onclick: async () => {
+        if (!await confirmBox('Beleg ' + r.nr + ' stornieren?', 'Es wird ein Storno-Beleg über ' + fmt(-r.total) + ' erzeugt. Der ursprüngliche Beleg bleibt erhalten.', 'Stornieren', true)) return;
+        const s = await stornoReceipt(r); close(); toast('Storno-Beleg ' + s.nr + ' gespeichert'); if (onChange) onChange();
+      } }, 'Stornieren')));
+  close = modal(el, { size: 'medium' });
+}
+async function viewSales() {
+  const recs = (await DB.byIndex('receipts', 'closingId', 0)).sort((a, b) => b.id - a.id);
+  const sum = recs.reduce((a, r) => a + r.total, 0);
+  return h('div', { class: 'page' },
+    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('home') }, 'Fertig'), h('h2', null, 'Offene Verkäufe (noch kein Tagesabschluss)'), h('span', { class: 'bar-r' }, recs.length + ' Vorgänge · ' + fmt(sum))),
+    h('div', { class: 'page-body' }, recs.length ? h('div', { class: 'card' }, recs.map((r) => recRow(r, render))) : h('p', { class: 'empty' }, 'Noch keine Verkäufe seit dem letzten Tagesabschluss.')));
+}
+function recRow(r, onChange) {
+  return h('button', { class: 'row tap', onclick: () => showReceipt(r, onChange) },
+    h('span', { class: 'lbl wide' }, dDate(r.ts) + ' ' + dTime(r.ts)), h('span', { class: 'grow' }, (r.type === 'storno' ? 'Storno ' : 'Verkauf ') + r.nr + (r.stornoBy ? ' (storniert)' : '')),
+    h('span', { class: 'muted' }, r.payments.map((p) => p.method).join(' + ')), h('strong', { class: 'amt' }, fmt(r.total)), h('span', { class: 'chev' }, '›'));
+}
+
+/* ---------- Administration ---------- */
+async function viewAdmin() {
+  const open = await DB.byIndex('receipts', 'closingId', 0);
+  const day = open.length ? Math.min(...open.map((r) => r.ts)) : Date.now();
+  const T = (ic, cls, label, fn) => h('button', { class: 'atile', onclick: fn }, h('span', { class: 'acirc ' + cls }, icon(ic)), h('span', { class: 'albl ' + cls }, label));
+  return h('div', { class: 'admin' },
+    h('div', { class: 'agrid' },
+      T('grid', 'c1', 'Produkte\nbearbeiten', () => go('products')),
+      T('pct', 'c2', 'Rabatte\nbearbeiten', () => go('discounts')),
+      T('keys', 'c3', 'Verkaufsansicht\nbearbeiten', () => { S.edGroup = 'root'; S.edPage = 0; S.moving = null; go('layout'); }),
+      T('cal', 'c4', dDate(day) + '\nTagesabschluss\ndurchführen', doClosing),
+      T('book', 'c5', 'Berichte', () => go('reports')),
+      T('drive', 'c6', 'Sicherung', () => go('backup')),
+      T('shield', 'c7', 'Finanzprüfung', () => go('audit')),
+      T('gear', 'c8', 'Einstellungen', () => go('settings'))),
+    tabbar('admin'));
+}
+
+/* Formular-Bausteine */
+function fText(label, value, onchange, o) {
+  o = o || {};
+  const inp = o.multiline ? h('textarea', { rows: 3, value: value || '', placeholder: o.placeholder || '' }) : h('input', { type: o.type || 'text', value: value == null ? '' : value, placeholder: o.placeholder || '', inputMode: o.inputMode, autocomplete: 'off', autocapitalize: o.caps || 'sentences' });
+  inp.addEventListener('change', () => onchange(inp.value.trim(), inp));
+  return h('label', { class: 'row' }, h('span', { class: 'lbl' }, label), inp);
+}
+function fToggle(label, value, onchange) {
+  const inp = h('input', { type: 'checkbox', checked: !!value });
+  inp.addEventListener('change', () => onchange(inp.checked));
+  return h('label', { class: 'row' }, h('span', { class: 'grow' }, label), h('span', { class: 'switch' }, inp, h('i')));
+}
+function fSeg(label, options, value, onchange) {
+  return h('div', { class: 'row' }, label && h('span', { class: 'lbl' }, label), h('div', { class: 'seg' }, options.map((o) => h('button', { class: o.v === value ? 'on' : '', onclick: () => onchange(o.v) }, o.l))));
+}
+const hint = (t) => h('p', { class: 'hint' }, t);
+function splitView(o) {
+  const side = h('div', { class: 'side-list' });
+  const fill = () => side.replaceChildren(...o.items());
+  fill();
+  const el = h('div', { class: 'split' },
+    h('aside', { class: 'side' }, h('div', { class: 'bar' }, h('button', { class: 'link', onclick: o.onDone || (() => go('admin')) }, 'Fertig'), h('h2', null, o.title), o.onAdd ? h('button', { class: 'link add', 'aria-label': 'Neu', onclick: o.onAdd }, icon('plus')) : h('span')), side),
+    h('section', { class: 'main' }, h('div', { class: 'bar' }, h('h2', { class: 'center' }, o.detailTitle || ''), o.right || null), h('div', { class: 'main-body' }, o.detail || h('p', { class: 'empty' }, o.emptyText || 'Bitte links einen Eintrag wählen.'))));
+  el.refreshSide = fill;
+  return el;
+}
+function thumbEl(p) {
+  const t = h('span', { class: 'mini' });
+  if (p.img) t.style.backgroundImage = 'url(' + JSON.stringify(p.img) + ')';
+  else { t.style.background = p.color || COLORS[0]; t.textContent = p.short || shortOf(p.name); }
+  return t;
+}
+function resizeImage(file, max) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const cv = h('canvas', { width: Math.round(img.width * k), height: Math.round(img.height * k) });
+      const ctx = cv.getContext('2d');
+      ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height);
+      ctx.drawImage(img, 0, 0, cv.width, cv.height);
+      URL.revokeObjectURL(url);
+      res(cv.toDataURL('image/jpeg', 0.85));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('Bild konnte nicht gelesen werden')); };
+    img.src = url;
+  });
+}
+function pickImage(max) {
+  return new Promise((res) => {
+    const inp = h('input', { type: 'file', accept: 'image/*' });
+    inp.addEventListener('change', async () => {
+      if (!inp.files[0]) return res(null);
+      try { res(await resizeImage(inp.files[0], max)); } catch (e) { info('Bild', e.message); res(null); }
+    });
+    inp.click();
+  });
+}
+function removeFromLayout(type, id) {
+  for (const g of Object.values(S.layout.groups)) for (const pg of g.pages) pg.forEach((s, i) => { if (s && s.t === type && s.id === id) pg[i] = null; });
+  return saveLayout();
+}
+
+/* Produkte */
+function viewProducts() {
+  const sorted = () => S.products.slice().sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  const p = product(S.sel.product);
+  let view;
+  const save = async (full) => { await DB.put('products', p); if (full) render(); else view.refreshSide(); };
+  const items = () => {
+    const out = []; let letter = '';
+    for (const x of sorted()) {
+      const L = (x.name[0] || '#').toUpperCase();
+      if (L !== letter) { letter = L; out.push(h('div', { class: 'sect' }, L)); }
+      out.push(h('button', { class: 'side-item' + (p && x.id === p.id ? ' on' : ''), onclick: () => { S.sel.product = x.id; render(); } }, thumbEl(x), h('span', null, x.name)));
+    }
+    return out;
+  };
+  let detail = null;
+  if (p) {
+    const prev = h('div', { class: 'preview' });
+    if (p.img) prev.style.backgroundImage = 'url(' + JSON.stringify(p.img) + ')'; else { prev.style.background = p.color; prev.textContent = p.short; }
+    detail = h('div', null,
+      h('div', { class: 'card' },
+        fText('Bezeichnung', p.name, (v) => { if (v) { p.name = v; if (!p.shortSet) p.short = shortOf(v); save(); } }),
+        fText('Bon-Bezeichnung', p.bon, (v) => { p.bon = v; save(); }, { placeholder: p.name })),
+      h('div', { class: 'card' },
+        fText('Brutto-Preis', p.price == null ? '' : num(p.price), (v, inp) => { p.price = parseAmount(v); inp.value = p.price == null ? '' : num(p.price); save(); }, { inputMode: 'decimal', placeholder: 'leer = Preis beim Verkauf abfragen' }),
+        fSeg('USt.', VAT_RATES.map((r) => ({ v: r, l: r + ' %' })), p.vat, (v) => { p.vat = v; save(true); })),
+      h('div', { class: 'sect-title' }, 'VERKAUFSSCHALTFLÄCHE'),
+      h('div', { class: 'card pad' }, prev,
+        h('div', { class: 'btnrow' },
+          h('button', { class: 'link', onclick: async () => { const d = await pickImage(400); if (d) { p.img = d; save(true); } } }, 'Bild wählen'),
+          p.img && h('button', { class: 'link', onclick: () => { p.img = ''; save(true); } }, 'Bild entfernen')),
+        fText('Kürzel', p.short, (v) => { p.short = v.slice(0, 5) || shortOf(p.name); p.shortSet = !!v; save(true); }, { caps: 'characters' }),
+        h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Farbe'), h('div', { class: 'swatches' }, COLORS.map((c) => h('button', { class: 'sw' + (c === p.color ? ' on' : ''), style: { background: c }, 'aria-label': 'Farbe', onclick: () => { p.color = c; save(true); } }))))),
+      h('button', { class: 'btn danger block', onclick: async () => {
+        if (!await confirmBox('Produkt löschen?', '„' + p.name + '“ wird gelöscht und aus der Verkaufsansicht entfernt. Bereits gespeicherte Belege bleiben unverändert.', 'Produkt löschen', true)) return;
+        await DB.del('products', p.id); S.products = S.products.filter((x) => x.id !== p.id); await removeFromLayout('p', p.id); S.sel.product = null; render();
+      } }, 'Produkt löschen'));
+  }
+  view = splitView({
+    title: 'Produkte', items, detail, detailTitle: p ? p.name : '',
+    onAdd: async () => { const n = { id: uid(), name: 'Neues Produkt', bon: '', price: null, vat: 19, short: 'NE', color: COLORS[0], img: '' }; S.products.push(n); await DB.put('products', n); S.sel.product = n.id; render(); }
+  });
+  return view;
+}
+
+/* Rabatte */
+function viewDiscounts() {
+  const d = discount(S.sel.discount);
+  let view;
+  const save = async (full) => { await DB.put('discounts', d); if (full) render(); else view.refreshSide(); };
+  const items = () => S.discounts.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map((x) =>
+    h('button', { class: 'side-item' + (d && x.id === d.id ? ' on' : ''), onclick: () => { S.sel.discount = x.id; render(); } }, h('span', null, x.name)));
+  let detail = null;
+  if (d) {
+    detail = h('div', null,
+      h('div', { class: 'card' },
+        fText('Bezeichnung', d.name, (v) => { if (v) { d.name = v; save(); } }),
+        fText('Bon-Bezeichnung', d.bon, (v) => { d.bon = v; save(); }, { placeholder: d.name })),
+      h('div', { class: 'card' }, fToggle('Auf einzelnes Produkt anwenden', d.single, (v) => { d.single = v; save(); })),
+      hint(d.single ? 'Der Rabatt gilt für das zuletzt gewählte Produkt.' : 'Der Rabatt gilt für den gesamten Verkauf.'),
+      h('div', { class: 'card' },
+        fSeg('', [{ v: 'percent', l: 'Prozent' }, { v: 'amount', l: 'Betrag' }, { v: 'ask', l: 'Abfrage' }], d.type, (v) => { d.type = v; d.value = v === 'ask' ? 0 : (v === 'percent' ? 10 : 100); save(true); }),
+        d.type === 'percent' && fText('Prozent', String(d.value).replace('.', ','), (v, inp) => { const n = Number(v.replace(',', '.')); d.value = isFinite(n) ? Math.max(0, Math.min(100, n)) : 0; inp.value = String(d.value).replace('.', ','); save(); }, { inputMode: 'decimal' }),
+        d.type === 'amount' && fText('Betrag', num(d.value), (v, inp) => { d.value = parseAmount(v) || 0; inp.value = num(d.value); save(); }, { inputMode: 'decimal' })),
+      d.type === 'ask' && hint('Der Rabattbetrag wird beim Verkauf abgefragt.'),
+      h('button', { class: 'btn danger block', onclick: async () => {
+        if (!await confirmBox('Rabatt löschen?', '„' + d.name + '“ wird gelöscht und aus der Verkaufsansicht entfernt.', 'Rabatt löschen', true)) return;
+        await DB.del('discounts', d.id); S.discounts = S.discounts.filter((x) => x.id !== d.id); await removeFromLayout('d', d.id); S.sel.discount = null; render();
+      } }, 'Rabatt löschen'));
+  }
+  view = splitView({
+    title: 'Rabatte', items, detail, detailTitle: d ? d.name : '',
+    onAdd: async () => { const n = { id: uid(), name: 'Neuer Rabatt', bon: '', type: 'percent', value: 10, single: false }; S.discounts.push(n); await DB.put('discounts', n); S.sel.discount = n.id; render(); }
+  });
+  return view;
+}
+
+/* Verkaufsansicht bearbeiten */
+function viewLayout() {
+  if (!S.layout.groups[S.edGroup]) { S.edGroup = 'root'; S.edPage = 0; }
+  const gid = S.edGroup, g = S.layout.groups[gid];
+  if (!g.pages[S.edPage]) g.pages[S.edPage] = emptyPage();
+  const page = g.pages[S.edPage];
+  const isRoot = gid === 'root';
+  const tap = async (idx) => {
+    if (!isRoot && idx === SLOTS - 1) return toast('Dieser Platz ist für „Zurück“ reserviert.');
+    if (S.moving) {
+      const m = S.moving; S.moving = null;
+      const src = S.layout.groups[m.gid].pages[m.page];
+      const tmp = page[idx];
+      if (src[m.idx] && src[m.idx].t === 'g' && !isRoot) { toast('Gruppen können nur auf der Hauptseite liegen.'); return render(); }
+      if (tmp && tmp.t === 'g' && m.gid !== 'root') { toast('Gruppen können nur auf der Hauptseite liegen.'); return render(); }
+      page[idx] = src[m.idx]; src[m.idx] = tmp;
+      await saveLayout(); return render();
+    }
+    const slot = page[idx];
+    if (!slot) {
+      const what = await pickList('Platz belegen', [{ label: 'Produkt …', value: 'p' }, { label: 'Rabatt …', value: 'd' }, { label: 'Funktion: Notiz', value: 'note' }, { label: 'Funktion: Gutscheinzahlung', value: 'voucher' }].concat(isRoot ? [{ label: 'Neue Gruppe …', value: 'g' }] : []));
+      if (!what) return;
+      if (what === 'p') {
+        const id = await pickList('Produkt wählen', S.products.slice().sort((a, b) => a.name.localeCompare(b.name, 'de')).map((x) => ({ label: x.name, value: x.id, thumb: thumbEl(x), right: x.price == null ? 'Preisabfrage' : fmt(x.price) })));
+        if (!id) return; page[idx] = { t: 'p', id };
+      } else if (what === 'd') {
+        const id = await pickList('Rabatt wählen', S.discounts.map((x) => ({ label: x.name, value: x.id })));
+        if (!id) return; page[idx] = { t: 'd', id };
+      } else if (what === 'g') {
+        const name = await promptText('Name der Gruppe', '', 'z. B. Getränke');
+        if (!name) return;
+        const id = 'g' + uid(); S.layout.groups[id] = { name, pages: [emptyPage()] }; page[idx] = { t: 'g', id };
+      } else page[idx] = { t: 'f', fn: what };
+      await saveLayout(); return render();
+    }
+    const i = slotInfo(slot) || { label: 'Unbekannt' };
+    const acts = [];
+    if (slot.t === 'g') acts.push({ label: 'Gruppe öffnen', value: 'open' }, { label: 'Gruppe umbenennen', value: 'rename' });
+    acts.push({ label: 'Verschieben', value: 'move' }, { label: slot.t === 'g' ? 'Gruppe löschen' : 'Vom Platz entfernen', value: 'del', danger: true });
+    const a = await pickList(i.label, acts);
+    if (a === 'open') { S.edGroup = slot.id; S.edPage = 0; return render(); }
+    if (a === 'rename') { const n = await promptText('Name der Gruppe', S.layout.groups[slot.id].name); if (n) { S.layout.groups[slot.id].name = n; await saveLayout(); render(); } return; }
+    if (a === 'move') { S.moving = { gid, page: S.edPage, idx }; return render(); }
+    if (a === 'del') {
+      if (slot.t === 'g') { if (!await confirmBox('Gruppe löschen?', 'Die Gruppe „' + i.label + '“ und ihre Belegung werden entfernt. Die Produkte selbst bleiben erhalten.', 'Gruppe löschen', true)) return; delete S.layout.groups[slot.id]; }
+      page[idx] = null; await saveLayout(); render();
+    }
+  };
+  const slots = page.slice();
+  if (!isRoot) slots[SLOTS - 1] = { t: 'back' };
+  const grid = h('div', { class: 'grid edit' }, slots.map((s, idx) => tileEl(s, () => tap(idx), S.moving && S.moving.gid === gid && S.moving.page === S.edPage && S.moving.idx === idx ? 'moving' : '')));
+  const done = async () => {
+    S.moving = null;
+    if (!isRoot) { S.edGroup = 'root'; S.edPage = 0; return render(); }
+    for (const x of Object.values(S.layout.groups)) { while (x.pages.length > 1 && x.pages[x.pages.length - 1].every((s) => !s)) x.pages.pop(); }
+    await saveLayout(); go('admin');
+  };
+  return h('div', { class: 'sale editing' },
+    h('header', { class: 'editbar' }, h('button', { class: 'link', onclick: done }, isRoot ? 'Fertig' : '‹ Hauptseite'),
+      h('span', null, S.moving ? 'Zielplatz antippen …' : (isRoot ? 'Verkaufsansicht bearbeiten – Platz antippen' : 'Gruppe „' + g.name + '“')), h('span')),
+    grid,
+    h('div', { class: 'pagenav' },
+      h('button', { disabled: S.edPage === 0, onclick: () => { S.edPage--; render(); } }, '‹ Vorherige Seite'),
+      h('span', null, 'Seite ' + (S.edPage + 1) + ' von ' + Math.max(g.pages.length, S.edPage + 1)),
+      h('button', { disabled: page.every((s) => !s) && S.edPage >= g.pages.length - 1, onclick: () => { S.edPage++; render(); } }, 'Nächste Seite ›')));
+}
+
+/* ---------- Tagesabschluss und Berichte ---------- */
+function summarize(recs) {
+  recs = recs.slice().sort((a, b) => a.id - b.id);
+  const s = { count: recs.length, total: 0, vat: {}, pay: {}, prod: {}, first: recs.length ? recs[0].nr : '', last: recs.length ? recs[recs.length - 1].nr : '', stornos: 0, discounts: 0, unsigned: 0, from: recs.length ? recs[0].ts : 0, to: recs.length ? recs[recs.length - 1].ts : 0 };
+  for (const r of recs) {
+    s.total += r.total;
+    if (r.type === 'storno') s.stornos++;
+    if (!r.tse || !r.tse.signed) s.unsigned++;
+    for (const v of r.vatRows) { const o = s.vat[v.rate] || (s.vat[v.rate] = { rate: v.rate, net: 0, tax: 0, gross: 0 }); o.net += v.net; o.tax += v.tax; o.gross += v.gross; }
+    for (const p of r.payments) s.pay[p.method] = (s.pay[p.method] || 0) + p.amount;
+    for (const l of r.lines) {
+      const k = l.name + '|' + l.vat;
+      const o = s.prod[k] || (s.prod[k] = { name: l.name, vat: l.vat, qty: 0, amount: 0 });
+      o.qty += l.qty; o.amount += l.gross; s.discounts += l.discount + (l.saleShare || 0);
+    }
+  }
+  s.vatRows = Object.values(s.vat).sort((a, b) => a.rate - b.rate);
+  s.payRows = Object.keys(s.pay).map((m) => ({ method: m, amount: s.pay[m] }));
+  s.prodRows = Object.values(s.prod).sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  s.net = s.vatRows.reduce((a, v) => a + v.net, 0); s.tax = s.vatRows.reduce((a, v) => a + v.tax, 0);
+  return s;
+}
+async function doClosing() {
+  const open = await DB.byIndex('receipts', 'closingId', 0);
+  if (!open.length) return info('Kein offener Tag', 'Seit dem letzten Tagesabschluss gibt es keine Verkäufe.');
+  const day = Math.min(...open.map((r) => r.ts));
+  const total = open.reduce((a, r) => a + r.total, 0);
+  const ok = await ask('Soll der Tag ' + dDate(day) + ' abgeschlossen werden?', open.length + ' Vorgänge · Summe ' + fmt(total), [{ label: 'Tag abschließen', value: true, cls: 'strong' }, { label: 'Abbrechen', value: false }]);
+  if (!ok) return;
+  const closing = await DB.closeDay((n, recs) => recs.length ? { id: n, nr: n, ts: Date.now(), dateTs: Math.min(...recs.map((r) => r.ts)), kasse: S.register.kasseId, count: recs.length, total: recs.reduce((a, r) => a + r.total, 0) } : null);
+  if (!closing) return info('Kein offener Tag', 'Es gab nichts abzuschließen.');
+  S.repMode = 'tag'; S.repSel = 'c' + closing.id;
+  await go('reports');
+  toast('Tagesabschluss ' + closing.nr + ' erstellt');
+}
+async function viewReports() {
+  const recs = await DB.all('receipts');
+  const closings = (await DB.all('closings')).sort((a, b) => b.id - a.id);
+  const entries = [];
+  if (S.repMode === 'tag') {
+    const open = recs.filter((r) => !r.closingId);
+    if (open.length) entries.push({ key: 'open', label: dDate(Math.min(...open.map((r) => r.ts))), right: 'offen', rep: { typ: 'Offen', title: 'Zwischenstand ' + dDate(Math.min(...open.map((r) => r.ts))), file: 'Zwischenstand_' + dDate(Date.now()), recs: open } });
+    for (const c of closings) entries.push({ key: 'c' + c.id, label: dDate(c.dateTs), right: String(c.nr), rep: { typ: 'Tagesabschluss', nr: c.nr, closedAt: c.ts, title: 'Tagesabschluss ' + dDate(c.dateTs), file: 'Tagesabschluss_' + dDate(c.dateTs) + '_Nr' + c.nr, recs: recs.filter((r) => r.closingId === c.id) } });
+  } else {
+    const year = S.repMode === 'jahr';
+    const groups = {};
+    for (const r of recs) { const d = new Date(r.ts); const k = year ? String(d.getFullYear()) : d.getFullYear() + '-' + pad2(d.getMonth() + 1); (groups[k] || (groups[k] = [])).push(r); }
+    for (const k of Object.keys(groups).sort().reverse()) {
+      const label = year ? k : k.slice(5) + '-' + k.slice(0, 4);
+      entries.push({ key: 'm' + k, label, right: String(groups[k].length), rep: { typ: year ? 'Jahresübersicht' : 'Monatsübersicht', title: (year ? 'Jahresübersicht ' : 'Monatsübersicht ') + label, file: (year ? 'Jahr_' : 'Monat_') + label, recs: groups[k] } });
+    }
+  }
+  let cur = entries.find((e) => e.key === S.repSel);
+  if (!cur && entries.length) { cur = entries[0]; S.repSel = cur.key; }
+  const rep = cur ? Object.assign(cur.rep, { sum: summarize(cur.rep.recs) }) : null;
+  const seg = h('div', { class: 'seg small' }, [['tag', 'Tag'], ['monat', 'Monat'], ['jahr', 'Jahr']].map(([v, l]) => h('button', { class: S.repMode === v ? 'on' : '', onclick: () => { S.repMode = v; S.repSel = null; render(); } }, l)));
+  const body = rep ? reportEl(rep) : null;
+  return h('div', { class: 'split' },
+    h('aside', { class: 'side' }, h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('admin') }, 'Fertig'), seg),
+      h('div', { class: 'side-list' }, entries.length ? entries.map((e) => h('button', { class: 'side-item between' + (cur === e ? ' on' : ''), onclick: () => { S.repSel = e.key; render(); } }, h('span', null, e.label), h('em', null, e.right)))
+        : h('p', { class: 'empty' }, 'Noch keine Daten.'))),
+    h('section', { class: 'main' }, h('div', { class: 'bar' }, h('h2', { class: 'center' }, rep ? rep.title : 'Berichte')),
+      h('div', { class: 'main-body' }, body || h('p', { class: 'empty' }, 'Noch keine Verkäufe vorhanden.')),
+      rep && h('div', { class: 'footbar' },
+        h('button', { class: 'btn', onclick: () => printEl(reportPrintEl(rep)) }, 'Drucken'),
+        h('button', { class: 'btn', onclick: () => fileReady(rep.file + '.pdf', reportPDF(rep)) }, 'A4-Übersicht (PDF)'),
+        h('button', { class: 'btn', onclick: () => fileReady(rep.file + '.csv', reportCSV(rep)) }, 'Exportieren (CSV)'))));
+}
+function reportEl(rep, forPrint) {
+  const s = rep.sum;
+  const kv = (a, b) => h('div', { class: 'row' }, h('span', { class: 'grow' }, a), h('span', { class: 'muted' }, b));
+  const tr = (cells, cls) => h('div', { class: 'trow ' + (cls || '') }, cells.map((c, i) => h('span', { class: i ? 'num' : 'grow' }, c)));
+  return h('div', { class: 'report' },
+    h('div', { class: 'card' }, kv('Typ', rep.typ), rep.nr != null && kv('Tagesabschluss-Nr.', String(rep.nr)), rep.closedAt && kv('Abgeschlossen am', dDate(rep.closedAt) + ' ' + dTime(rep.closedAt)),
+      kv('Zeitraum', s.count ? dDate(s.from) + ' ' + dTime(s.from) + ' – ' + dDate(s.to) + ' ' + dTime(s.to) : '–'),
+      kv('Vorgänge gesamt', String(s.count)), kv('davon Stornos', String(s.stornos)), kv('Erste Belegnummer', s.first), kv('Letzte Belegnummer', s.last),
+      kv('Gewährte Rabatte', fmt(s.discounts)), kv('Belege ohne TSE-Signatur', String(s.unsigned))),
+    h('div', { class: 'sect-title' }, 'STEUERBERICHT'),
+    h('div', { class: 'card' }, tr(['', 'Netto', 'USt.', 'Brutto'], 'th'), s.vatRows.map((v) => tr([String(v.rate).replace('.', ',') + ' %', fmt(v.net), fmt(v.tax), fmt(v.gross)])), tr(['Summe', fmt(s.net), fmt(s.tax), fmt(s.total)], 'sum')),
+    h('div', { class: 'sect-title' }, 'ZAHLUNGSARTEN'),
+    h('div', { class: 'card' }, s.payRows.map((p) => tr([p.method, fmt(p.amount)])), tr(['Summe', fmt(s.total)], 'sum')),
+    h('div', { class: 'sect-title' }, 'PRODUKTE'),
+    h('div', { class: 'card' }, tr(['Bezeichnung', 'USt. %', 'Menge', 'Betrag'], 'th'), s.prodRows.map((p) => tr([p.name, p.vat + ' %', String(p.qty), fmt(p.amount)])), tr(['Summe', '', String(s.prodRows.reduce((a, p) => a + p.qty, 0)), fmt(s.total)], 'sum')),
+    h('div', { class: 'sect-title' }, 'BUCHUNGEN'),
+    h('div', { class: 'card' }, rep.recs.slice().sort((a, b) => a.id - b.id).map((r) => forPrint ? tr([dDate(r.ts) + ' ' + dTime(r.ts) + '  ' + (r.type === 'storno' ? 'Storno ' : 'Verkauf ') + r.nr, r.payments.map((p) => p.method).join('+'), fmt(r.total)]) : recRow(r, render))));
+}
+function reportPrintEl(rep) {
+  const c = S.company;
+  return h('div', { class: 'print-report' }, h('h1', null, rep.title), h('p', null, c.name + ' · ' + c.street + ' · ' + c.zip + ' ' + c.city + ' · Kasse ' + S.register.kasseId), reportEl(rep, true));
+}
+function reportPDF(rep) {
+  const s = rep.sum, c = S.company, d = PDF.create();
+  const L = 50, R = 545; let y = 60;
+  const need = (n) => { if (y + n > 790) { d.addPage(); y = 60; } };
+  const head = (t) => { need(40); y += 12; d.text(L, y, t, { size: 9, bold: true, gray: 0.4 }); y += 6; d.line(L, y, R, y); y += 14; };
+  const kv = (a, b) => { need(16); d.text(L, y, a); d.text(R, y, b, { align: 'right' }); y += 15; };
+  const cols = (cells, xs, o) => { need(16); cells.forEach((t, i) => d.text(xs[i], y, t, Object.assign({ align: i ? 'right' : 'left' }, o || {}))); y += 15; };
+  d.text(L, y, c.name, { size: 14, bold: true }); y += 16;
+  d.text(L, y, [c.street, (c.zip + ' ' + c.city).trim(), c.taxNo ? 'St.-Nr. ' + c.taxNo : '', c.vatId ? 'USt-IdNr. ' + c.vatId : ''].filter(Boolean).join(' · '), { size: 9, gray: 0.35 }); y += 28;
+  d.text(L, y, rep.title, { size: 18, bold: true }); y += 10;
+  head('ÜBERSICHT');
+  kv('Typ', rep.typ);
+  if (rep.nr != null) kv('Tagesabschluss-Nr.', String(rep.nr));
+  if (rep.closedAt) kv('Abgeschlossen am', dDate(rep.closedAt) + ' ' + dTime(rep.closedAt));
+  kv('Kasse', String(S.register.kasseId));
+  kv('Zeitraum', s.count ? dDate(s.from) + ' ' + dTime(s.from) + ' – ' + dDate(s.to) + ' ' + dTime(s.to) : '–');
+  kv('Vorgänge gesamt', String(s.count)); kv('davon Stornos', String(s.stornos));
+  kv('Erste Belegnummer', s.first); kv('Letzte Belegnummer', s.last);
+  kv('Gewährte Rabatte', fmt(s.discounts)); kv('Belege ohne TSE-Signatur', String(s.unsigned));
+  head('STEUERBERICHT');
+  const x4 = [L, 345, 445, R];
+  cols(['USt.-Satz', 'Netto', 'USt.', 'Brutto'], x4, { gray: 0.4, size: 9 });
+  s.vatRows.forEach((v) => cols([String(v.rate).replace('.', ',') + ' %', fmt(v.net), fmt(v.tax), fmt(v.gross)], x4));
+  d.line(L, y - 10, R, y - 10); y += 2; cols(['Summe', fmt(s.net), fmt(s.tax), fmt(s.total)], x4, { bold: true });
+  head('ZAHLUNGSARTEN');
+  s.payRows.forEach((p) => kv(p.method, fmt(p.amount)));
+  d.line(L, y - 10, R, y - 10); y += 2; cols(['Summe', fmt(s.total)], [L, R], { bold: true });
+  head('PRODUKTE');
+  cols(['Bezeichnung', 'USt. %', 'Menge', 'Betrag'], x4, { gray: 0.4, size: 9 });
+  s.prodRows.forEach((p) => cols([p.name, p.vat + ' %', String(p.qty), fmt(p.amount)], x4));
+  d.line(L, y - 10, R, y - 10); y += 2; cols(['Summe', '', String(s.prodRows.reduce((a, p) => a + p.qty, 0)), fmt(s.total)], x4, { bold: true });
+  head('BUCHUNGEN');
+  const x5 = [L, 300, 400, R];
+  cols(['Beleg', 'Zeitpunkt', 'Zahlart', 'Betrag'], x5, { gray: 0.4, size: 9 });
+  rep.recs.slice().sort((a, b) => a.id - b.id).forEach((r) => cols([(r.type === 'storno' ? 'Storno ' : 'Verkauf ') + r.nr, dDate(r.ts) + ' ' + dTime(r.ts), r.payments.map((p) => p.method).join('+'), fmt(r.total)], x5));
+  y += 20; need(20);
+  d.text(L, y, 'Erstellt am ' + dDate(Date.now()) + ' ' + dTime(Date.now()) + ' · Friseurmobil Kasse ' + APP_VERSION + (s.unsigned ? ' · Hinweis: keine TSE angebunden' : ''), { size: 8, gray: 0.45 });
+  return d.blob();
+}
+function csvBlob(rows) {
+  const q = (v) => { v = v == null ? '' : String(v); return /[";\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; };
+  return new Blob(['﻿' + rows.map((r) => r.map(q).join(';')).join('\r\n') + '\r\n'], { type: 'text/csv;charset=utf-8' });
+}
+function reportCSV(rep) {
+  const s = rep.sum, rows = [];
+  rows.push(['Bereich', 'Bezeichnung', 'Wert 1', 'Wert 2', 'Wert 3', 'Wert 4']);
+  rows.push(['Kopf', 'Bericht', rep.title], ['Kopf', 'Typ', rep.typ], ['Kopf', 'Tagesabschluss-Nr.', rep.nr == null ? '' : rep.nr], ['Kopf', 'Firma', S.company.name], ['Kopf', 'Kasse', S.register.kasseId],
+    ['Kopf', 'Von', s.count ? dDate(s.from) + ' ' + dTime(s.from) : ''], ['Kopf', 'Bis', s.count ? dDate(s.to) + ' ' + dTime(s.to) : ''],
+    ['Kopf', 'Vorgänge gesamt', s.count], ['Kopf', 'Stornos', s.stornos], ['Kopf', 'Erste Belegnummer', s.first], ['Kopf', 'Letzte Belegnummer', s.last], ['Kopf', 'Rabatte', num(s.discounts)], ['Kopf', 'Belege ohne TSE-Signatur', s.unsigned]);
+  rows.push(['Steuer', 'USt.-Satz %', 'Netto', 'USt.', 'Brutto']);
+  s.vatRows.forEach((v) => rows.push(['Steuer', String(v.rate).replace('.', ','), num(v.net), num(v.tax), num(v.gross)]));
+  rows.push(['Steuer', 'Summe', num(s.net), num(s.tax), num(s.total)]);
+  rows.push(['Zahlungsart', 'Art', 'Betrag']);
+  s.payRows.forEach((p) => rows.push(['Zahlungsart', p.method, num(p.amount)]));
+  rows.push(['Produkt', 'Bezeichnung', 'USt. %', 'Menge', 'Betrag']);
+  s.prodRows.forEach((p) => rows.push(['Produkt', p.name, p.vat, p.qty, num(p.amount)]));
+  rows.push(['Buchung', 'Belegnummer', 'Datum', 'Uhrzeit', 'Zahlart', 'Betrag']);
+  rep.recs.slice().sort((a, b) => a.id - b.id).forEach((r) => rows.push(['Buchung', (r.type === 'storno' ? 'Storno ' : '') + r.nr, dDate(r.ts), dTime(r.ts), r.payments.map((p) => p.method).join('+'), num(r.total)]));
+  return csvBlob(rows);
+}
+
+/* ---------- Sicherung ---------- */
+async function viewBackup() {
+  const recs = await DB.all('receipts'), closings = await DB.all('closings');
+  let persisted = null, est = null;
+  try { if (navigator.storage && navigator.storage.persisted) persisted = await navigator.storage.persisted(); if (navigator.storage && navigator.storage.estimate) est = await navigator.storage.estimate(); } catch (e) { /* nicht verfügbar */ }
+  const doExport = async () => {
+    const data = await DB.exportAll();
+    const blob = new Blob([JSON.stringify({ app: 'friseurmobil-kasse', format: 1, version: APP_VERSION, exported: new Date().toISOString(), data })], { type: 'application/json' });
+    S.lastBackup = Date.now(); await DB.setSetting('lastBackup', S.lastBackup);
+    fileReady('Friseurmobil-Kasse-Sicherung_' + dISO(Date.now()) + '_' + dTime(Date.now()).replace(':', '') + '.json', blob, 'Bitte außerhalb des iPads aufbewahren (iCloud Drive, USB-Stick, E-Mail an dich selbst).');
+    render();
+  };
+  const doImport = () => {
+    const inp = h('input', { type: 'file', accept: '.json,application/json' });
+    inp.addEventListener('change', async () => {
+      const f = inp.files[0]; if (!f) return;
+      let j;
+      try { j = JSON.parse(await f.text()); } catch (e) { return info('Import nicht möglich', 'Die Datei ist keine gültige Sicherung.'); }
+      if (!j || j.app !== 'friseurmobil-kasse' || !j.data || !Array.isArray(j.data.receipts) || !Array.isArray(j.data.settings)) return info('Import nicht möglich', 'Die Datei ist keine Sicherung der Friseurmobil Kasse.');
+      const ok = await confirmBox('Sicherung einspielen?', 'Sicherung vom ' + String(j.exported).slice(0, 16).replace('T', ' ') + ' mit ' + j.data.receipts.length + ' Belegen.\n\nACHTUNG: Alle Daten auf diesem Gerät (' + recs.length + ' Belege) werden vollständig ersetzt.', 'Alles ersetzen', true);
+      if (!ok) return;
+      await DB.replaceAll(j.data); await loadState(); S.cart = newCart();
+      await go('backup'); toast('Sicherung wurde eingespielt');
+    });
+    inp.click();
+  };
+  const kv = (a, b) => h('div', { class: 'row' }, h('span', { class: 'grow' }, a), h('span', { class: 'muted' }, b));
+  return h('div', { class: 'page' },
+    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('admin') }, 'Fertig'), h('h2', null, 'Sicherung'), h('span')),
+    h('div', { class: 'page-body narrow' },
+      h('div', { class: 'card' }, kv('Belege', String(recs.length)), kv('Tagesabschlüsse', String(closings.length)), kv('Produkte', String(S.products.length)),
+        kv('Letzte Sicherung', S.lastBackup ? dDate(S.lastBackup) + ' ' + dTime(S.lastBackup) : 'noch nie'),
+        kv('Speicher dauerhaft zugesichert', persisted == null ? 'unbekannt' : (persisted ? 'ja' : 'nein')), est && est.usage != null && kv('Belegter Speicher', (est.usage / 1048576).toFixed(1).replace('.', ',') + ' MB')),
+      h('button', { class: 'btn big block', onclick: doExport }, 'Sicherung erstellen (Export als Datei)'),
+      hint('Die Sicherung enthält alle Produkte, Rabatte, die Verkaufsansicht, Einstellungen, Belege und Tagesabschlüsse in einer Datei.'),
+      h('button', { class: 'btn outline block', onclick: doImport }, 'Sicherung einspielen (Import)'),
+      hint('Alle Daten liegen nur auf diesem iPad im Browser-Speicher. Wird die App vom Home-Bildschirm gelöscht oder werden die Website-Daten in den Safari-Einstellungen entfernt, sind sie ohne Sicherung verloren. Bitte nach jedem Tagesabschluss eine Sicherung erstellen.')));
+}
+
+/* ---------- Finanzprüfung ---------- */
+async function viewAudit() {
+  const all = (await DB.all('receipts')).sort((a, b) => a.id - b.id);
+  const from = h('input', { type: 'date', value: all.length ? dISO(all[0].ts) : dISO(Date.now()) });
+  const to = h('input', { type: 'date', value: dISO(Date.now()) });
+  const pick = () => { const a = new Date(from.value + 'T00:00:00').getTime(), b = new Date(to.value + 'T23:59:59.999').getTime(); return all.filter((r) => r.ts >= a && r.ts <= b); };
+  const name = (x) => 'Kasse' + S.register.kasseId + '_' + x + '_' + from.value + '_bis_' + to.value;
+  const belege = () => {
+    const rows = [['Belegnummer', 'Datum', 'Uhrzeit', 'Typ', 'Bezug', 'Kasse', 'Tagesabschluss-Nr.', 'Brutto', 'Netto', 'USt.', 'Zahlarten', 'Gegeben', 'Rückgeld', 'Storniert durch', 'TSE signiert', 'TSE-Seriennr.', 'TSE-Transaktion', 'TSE-Signaturzähler', 'TSE-Start', 'TSE-Ende', 'TSE-Prüfwert', 'Notizen']];
+    for (const r of pick()) {
+      const t = r.tse || {};
+      rows.push([r.nr, dDate(r.ts), dTime(r.ts) + ':' + pad2(new Date(r.ts).getSeconds()), r.type === 'storno' ? 'Storno' : 'Verkauf', r.ref || '', r.kasse, r.closingId || 'offen', num(r.total), num(r.vatRows.reduce((a, v) => a + v.net, 0)), num(r.vatRows.reduce((a, v) => a + v.tax, 0)),
+        r.payments.map((p) => p.method + ' ' + num(p.amount)).join(' | '), r.given == null ? '' : num(r.given), r.change == null ? '' : num(r.change), r.stornoBy || '', t.signed ? 'ja' : 'nein', t.serial || '', t.txNumber || '', t.signatureCounter || '', t.start ? new Date(t.start).toISOString() : '', t.end ? new Date(t.end).toISOString() : '', t.signature || '', (r.notes || []).join(' / ')]);
+    }
+    fileReady(name('Belege') + '.csv', csvBlob(rows));
+  };
+  const positionen = () => {
+    const rows = [['Belegnummer', 'Datum', 'Pos.', 'Bezeichnung', 'Menge', 'Einzelpreis', 'USt. %', 'Produktrabatt', 'Anteil Verkaufsrabatt', 'Brutto']];
+    for (const r of pick()) r.lines.forEach((l, i) => rows.push([r.nr, dDate(r.ts), i + 1, l.name, l.qty, num(l.price), l.vat, num(l.discount), num(l.saleShare || 0), num(l.gross)]));
+    fileReady(name('Positionen') + '.csv', csvBlob(rows));
+  };
+  return h('div', { class: 'page' },
+    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('admin') }, 'Fertig'), h('h2', null, 'Finanzprüfung'), h('span')),
+    h('div', { class: 'page-body narrow' },
+      h('div', { class: 'card' }, h('label', { class: 'row' }, h('span', { class: 'lbl' }, 'Von'), from), h('label', { class: 'row' }, h('span', { class: 'lbl' }, 'Bis'), to)),
+      h('button', { class: 'btn block', onclick: belege }, 'Alle Belege exportieren (CSV)'),
+      h('button', { class: 'btn block', onclick: positionen }, 'Alle Belegpositionen exportieren (CSV)'),
+      hint('Der Export enthält jeden Einzelbeleg mit Positionen, Steuer, Zahlart, Storno-Bezug und – sobald eine TSE angebunden ist – den Signaturdaten. Er ist ein einfacher Datenexport und ersetzt nicht den gesetzlich vorgegebenen Export nach DSFinV-K; dieser wird erst mit angebundener TSE möglich.')));
+}
+
+/* ---------- Einstellungen ---------- */
+async function viewSettings() {
+  const tabs = [['beleg', 'Beleg'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['ueber', 'Über']];
+  const saveCo = () => DB.setSetting('company', S.company);
+  const saveOps = () => DB.setSetting('ops', S.ops);
+  let detail, right = null;
+  if (S.setTab === 'beleg') {
+    const c = S.company;
+    const F = (label, key, o) => fText(label, c[key], (v) => { c[key] = v; saveCo(); }, o);
+    right = h('button', { class: 'link', onclick: () => showReceipt({ nr: 'TEST', ts: Date.now(), type: 'test', kasse: S.register.kasseId, lines: [{ name: 'Herren Haarschnitt', qty: 1, price: 1700, vat: 19, base: 1700, discount: 0, gross: 1700 }], total: 1700, vatRows: [{ rate: 19, net: 1429, tax: 271, gross: 1700 }], payments: [{ method: 'Bar', amount: 1700 }], given: 2000, change: 300, notes: ['Testdruck – kein Beleg'], tse: null }) }, 'Testdruck');
+    detail = h('div', null,
+      h('div', { class: 'card pad center' }, c.logo ? h('img', { class: 'logo-prev', src: c.logo, alt: 'Logo' }) : h('p', { class: 'empty' }, 'Kein Logo hinterlegt'),
+        h('div', { class: 'btnrow' }, h('button', { class: 'link', onclick: async () => { const d = await pickImage(700); if (d) { c.logo = d; await saveCo(); render(); } } }, 'Logo wählen'), c.logo && h('button', { class: 'link', onclick: async () => { c.logo = ''; await saveCo(); render(); } }, 'Logo entfernen'))),
+      h('div', { class: 'card' }, F('Firmenname', 'name'), F('Straße', 'street'), F('PLZ', 'zip', { inputMode: 'numeric' }), F('Ort', 'city'), F('Land', 'country'), F('Steuernummer', 'taxNo'), F('USt-IdNr.', 'vatId', { caps: 'characters' }), F('Kontaktdaten', 'contact', { caps: 'none' }), F('Kopfzeilen', 'header', { multiline: true }), F('Fußzeilen', 'footer', { multiline: true })),
+      hint('Diese Angaben erscheinen auf jedem Beleg und auf dem Tagesabschluss. Steuernummer oder USt-IdNr. sind Pflichtangaben auf dem Beleg.'));
+  } else if (S.setTab === 'kasse') {
+    const st = await TSE.provider().status();
+    const seq = await DB.getSetting('receiptSeq', 0), cseq = await DB.getSetting('closingSeq', 0);
+    const saveTse = async () => { await DB.setSetting('tse', S.tse); TSE.configure(S.tse); };
+    const fk = S.tse.fiskaly;
+    detail = h('div', null,
+      h('div', { class: 'card' }, fText('Kassen-ID', S.register.kasseId, (v) => { if (v) { S.register.kasseId = v; DB.setSetting('register', S.register); } })),
+      h('div', { class: 'card pad center' }, h('div', { class: 'tse-state ' + (st.ok ? 'ok' : 'bad') }, icon(st.ok ? 'shield' : 'warn')), h('p', null, st.text),
+        fSeg('', [{ v: 'none', l: 'Keine TSE' }, { v: 'fiskaly', l: 'fiskaly (vorbereitet)' }], S.tse.provider, async (v) => { S.tse.provider = v; await saveTse(); render(); })),
+      S.tse.provider === 'fiskaly' && h('div', { class: 'card' },
+        fText('Server-Adresse', fk.baseUrl, (v) => { fk.baseUrl = v; saveTse(); }, { caps: 'none', placeholder: 'https://… (eigener Vermittlungs-Server)' }),
+        fText('TSS-ID', fk.tssId, (v) => { fk.tssId = v; saveTse(); }, { caps: 'none' }),
+        fText('Client-ID', fk.clientId, (v) => { fk.clientId = v; saveTse(); }, { caps: 'none' })),
+      hint('Die TSE-Schnittstelle ist vorbereitet (Datei js/tse.js), aber noch nicht angebunden. Bis dahin werden Belege ohne Signatur gespeichert und entsprechend gekennzeichnet. Für den Echtbetrieb mit Bargeld schreibt die Kassensicherungsverordnung eine zertifizierte TSE vor; die Kasse muss außerdem beim Finanzamt gemeldet werden.'),
+      h('div', { class: 'sect-title' }, 'NUMMERNKREISE'),
+      h('div', { class: 'card' },
+        fText('Nächste Belegnummer', String(seq + 1), async (v, inp) => { const n = parseInt(v, 10); if (n > seq) { await DB.setSetting('receiptSeq', n - 1); toast('Nächste Belegnummer: ' + n); render(); } else { inp.value = String(seq + 1); toast('Die Nummer kann nur erhöht werden.'); } }, { inputMode: 'numeric' }),
+        fText('Nächster Tagesabschluss', String(cseq + 1), async (v, inp) => { const n = parseInt(v, 10); if (n > cseq) { await DB.setSetting('closingSeq', n - 1); toast('Nächster Tagesabschluss: ' + n); render(); } else { inp.value = String(cseq + 1); toast('Die Nummer kann nur erhöht werden.'); } }, { inputMode: 'numeric' })),
+      hint('Nummern können nur erhöht werden, damit keine Belegnummer doppelt vergeben wird. So lässt sich nahtlos an die bisherige Kasse anschließen (dort zuletzt: Beleg 2026-313, Tagesabschluss 49).'));
+  } else if (S.setTab === 'bedienung') {
+    const o = S.ops;
+    const T = (label, key, text) => [h('div', { class: 'card' }, fToggle(label, o[key], (v) => { o[key] = v; saveOps(); })), text && hint(text)];
+    detail = h('div', null,
+      h('div', { class: 'card' }, fToggle('Barzahlung', o.cash, (v) => { o.cash = v; saveOps(); }), fToggle('Kartenzahlung', o.card, (v) => { o.card = v; saveOps(); })),
+      hint('Bei mehreren aktivierten Zahlungsarten erscheint beim Verkaufsabschluss eine Auswahl. Kartenzahlungen werden nur als Zahlungsart vermerkt; es ist kein Kartenterminal angebunden.'),
+      T('Rückgeldberechnung', 'change', 'Nach Abschließen eines Verkaufs wird der erhaltene Betrag eingegeben und das Rückgeld berechnet.'),
+      T('Sofortverkauf', 'instant', 'Beim Auswählen eines Produkts wird der Verkauf sofort als Barverkauf abgeschlossen.'));
+  } else {
+    detail = h('div', null,
+      h('div', { class: 'card pad center' }, h('div', { class: 'wordmark small' }, h('span', null, 'Friseurmobil'), h('b', null, 'Kasse')), h('p', { class: 'muted' }, 'Version ' + APP_VERSION)),
+      h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Offline-Betrieb'), h('span', { class: 'muted' }, ('serviceWorker' in navigator) && navigator.serviceWorker.controller ? 'aktiv' : 'noch nicht aktiv')),
+        h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Als App installiert'), h('span', { class: 'muted' }, (window.navigator.standalone || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches) ? 'ja' : 'nein'))),
+      hint('Eigenständige Kassen-App für Friseurmobil Cut & Drive. Alle Daten bleiben auf diesem Gerät.'));
+  }
+  return splitView({
+    title: 'Einstellungen', detail, right, detailTitle: tabs.find((t) => t[0] === S.setTab)[1],
+    items: () => [h('div', { class: 'side-card' }, tabs.map(([k, l]) => h('button', { class: 'side-item' + (S.setTab === k ? ' on' : ''), onclick: () => { S.setTab = k; render(); } }, h('span', null, l))))]
+  });
+}
+
+/* ---------- Start ---------- */
+async function boot() {
+  try {
+    await DB.open();
+    if (!await DB.getSetting('seeded', 0)) await seed();
+    await loadState();
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    await render();
+  } catch (e) {
+    console.error(e);
+    $('#app').replaceChildren(h('div', { class: 'boot' }, 'Die Kasse konnte nicht gestartet werden: ' + (e.message || e)));
+  }
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+    try {
+      const hadController = !!navigator.serviceWorker.controller;
+      await navigator.serviceWorker.register('sw.js');
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) toast('Neue Version geladen', { label: 'Neu starten', fn: () => location.reload() }); });
+    } catch (e) { console.warn('Service Worker nicht registriert', e); }
+  }
+}
+document.addEventListener('gesturestart', (e) => e.preventDefault());
+boot();
