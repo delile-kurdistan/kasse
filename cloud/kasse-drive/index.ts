@@ -95,7 +95,7 @@ Deno.serve(async (req) => {
       const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ code, client_id: env("GOOGLE_CLIENT_ID"), client_secret: env("GOOGLE_CLIENT_SECRET"), redirect_uri: self + "/callback", grant_type: "authorization_code" }) });
       const tok = await r.json();
-      if (!r.ok || !tok.access_token) return page("Verbindung nicht möglich", "Google hat die Anmeldung abgelehnt.");
+      if (!r.ok || !tok.access_token) return page("Verbindung nicht möglich", "Google hat die Anmeldung abgelehnt. Grund laut Google: " + String(tok.error || r.status) + (tok.error_description ? " – " + String(tok.error_description) : ""));
       const info = await (await drive(tok.access_token, "https://www.googleapis.com/oauth2/v3/userinfo")).json();
       const { data: old } = await db.from("kasse_accounts").select("refresh_token,folder_id").eq("sub", info.sub).maybeSingle();
       const refresh = tok.refresh_token || (old && old.refresh_token);

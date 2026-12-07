@@ -396,3 +396,11 @@ body.v-sale #app { padding: 0; align-items: center; justify-content: center; }
 #idle .idle-media.cover { object-fit: cover; } #idle .idle-media.contain { object-fit: contain; }
 .link-text { color: var(--lime-d); font-weight: 500; }
 .card .seg { flex-wrap: wrap; }
+
+/* Übungsmodus */
+#demobar { position: fixed; left: 0; right: 0; top: 0; z-index: 150; height: calc(30px + var(--sat)); padding: var(--sat) 14px 0; display: flex; align-items: center; justify-content: center; gap: 16px; background: #ff9f0a; color: #1c1c1e; font-size: 14px; letter-spacing: .02em; }
+#demobar button { font: inherit; font-weight: 600; color: #1c1c1e; background: rgba(255,255,255,.55); border: 0; border-radius: 9px; padding: 3px 12px; }
+html.demo #app, html.demo body.v-sale #app { top: calc(30px + var(--sat)); padding-top: 0; }
+html.demo #toasts { top: calc(44px + var(--sat)); }
+.r-demo { text-align: center; font-weight: 700; letter-spacing: .04em; }
+@media print { #demobar { display: none !important; } }

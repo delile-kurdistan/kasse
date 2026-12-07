@@ -7,7 +7,7 @@ const Cloud = (() => {
   let timer = 0, busy = false;
   const rnd = () => { const a = new Uint8Array(24); crypto.getRandomValues(a); return [...a].map((x) => x.toString(16).padStart(2, '0')).join(''); };
   const save = () => DB.setSetting('cloud', st);
-  const ready = () => !!CLOUD_URL;
+  const ready = () => !!CLOUD_URL && !DB.demo; // im Übungsmodus wird nie etwas hochgeladen
   async function load() {
     st = Object.assign(st, await DB.getSetting('cloud', {}));
     if (!st.deviceId) { st.deviceId = rnd(); st.key = rnd(); await save(); }
@@ -53,6 +53,7 @@ const Cloud = (() => {
   }
   async function disconnect() { try { await call('disconnect'); } catch (e) { /* egal */ } st.connected = false; st.email = ''; await save(); }
   function warnings() {
+    if (DB.demo) return [];
     if (!ready()) return ['Die Cloud-Sicherung in Google Drive ist noch nicht eingerichtet. Bis dahin liegen alle Daten nur auf diesem iPad.'];
     if (!st.connected) return ['Die Cloud-Sicherung ist nicht verbunden (Administration › Einstellungen › Cloud-Sicherung).'];
     const w = [];
@@ -69,6 +70,7 @@ const Cloud = (() => {
 /* Einstellungsseite */
 async function cloudSettingsEl() {
   const kv = (a, b) => h('div', { class: 'row' }, h('span', { class: 'grow' }, a), h('span', { class: 'muted' }, b));
+  if (DB.demo) return h('div', null, h('div', { class: 'card pad center' }, h('p', null, 'Im Übungsmodus ist die Cloud-Sicherung ausgeschaltet.'), h('p', { class: 'muted' }, 'Übungsdaten werden nie in Google Drive gesichert.')));
   if (!Cloud.ready()) return h('div', null, h('div', { class: 'card pad center' }, h('p', null, 'Die Cloud-Sicherung in Google Drive ist vorbereitet, aber noch nicht eingerichtet.'), h('p', { class: 'muted' }, 'Es fehlen noch der Vermittlungsdienst und die Registrierung bei Google.')),
     hint('Bis zur Einrichtung liegen alle Daten nur auf diesem iPad. Bitte regelmäßig unter Administration › Sicherung von Hand sichern.'));
   const st = await Cloud.check();

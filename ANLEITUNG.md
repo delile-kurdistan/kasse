@@ -83,3 +83,12 @@ bleiben erhalten.
   Storno-Beleg (Verkäufe › Beleg antippen › Stornieren).
 - **Drucken** läuft über den iPad-Druckdialog (AirPrint). Bon-Drucker mit
   eigener Schnittstelle (Bluetooth/ESC-POS) werden nicht angesteuert.
+
+## Übungsmodus (ab Version 1.6.0)
+
+Administration › Einstellungen › Übungsmodus › „Übungsmodus starten".
+
+- Produkte, Rabatte, Mitarbeiter und Einstellungen werden aus der echten Kasse übernommen, die Belegliste ist leer.
+- Oben steht ein orangefarbener Balken. Belege tragen die Nummer „ÜB-…" und den Vermerk „Übungsbeleg".
+- Übungsdaten liegen in einer eigenen Datenbank. Echte Verkäufe, Belegnummern, Berichte und die Cloud-Sicherung bleiben unberührt.
+- Beenden über „Beenden" im Balken (Admin-PIN nötig). Dabei wird alles Geübte gelöscht.

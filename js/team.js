@@ -94,6 +94,7 @@ async function openAdmin() {
 
 /* ---------- Systemhinweise ---------- */
 async function healthWarnings(recs) {
+  if (DB.demo) return ['Übungsmodus: Verkäufe auf diesem Bildschirm sind nur zum Üben und zählen nicht.'];
   const w = [];
   const st = await TSE.provider().status();
   if (!st.ok) w.push('TSE nicht angebunden: Belege werden gespeichert, aber nicht signiert. Die Kasse ist so nicht für den Echtbetrieb mit Bargeld zugelassen (KassenSichV).');
@@ -511,4 +512,44 @@ async function idleSettingsEl() {
 }
 
 window.EXTRA_VIEWS = { profile: viewProfile, dashboard: viewDashboard, help: viewHelp, approvals: viewApprovals };
+
+/* ---------- Übungsmodus ---------- */
+async function adminPinOk() {
+  const ap = await DB.getSetting('adminPin', '');
+  if (!ap) return true;
+  const pin = await pinPad('Admin-PIN'); if (pin == null) return false;
+  if (await pinHash('admin', pin) !== ap) { toast('Falsche PIN'); return false; }
+  return true;
+}
+async function demoBegin() {
+  if (!DB.demo) {
+    if (S.cart && S.cart.items && S.cart.items.length) return info('Erst den Verkauf abschließen', 'In der Kasse liegt noch ein offener Verkauf. Bitte erst abschließen, parken oder leeren.');
+    if (!await confirmBox('Übungsmodus starten?', 'Die Kasse wechselt in den Übungsmodus. Produkte, Rabatte, Mitarbeiter und Einstellungen werden übernommen, die Belegliste ist leer.\n\nAlles, was im Übungsmodus gebucht wird, zählt nicht und wird beim Beenden gelöscht. Die echten Verkäufe bleiben unberührt.', 'Übungsmodus starten')) return;
+  } else if (!await confirmBox('Übungsdaten zurücksetzen?', 'Alle Übungsbelege werden gelöscht und der Stand der echten Kasse wird neu übernommen.', 'Zurücksetzen', true)) return;
+  try { await DB.demoStart(); } catch (e) { return info('Nicht möglich', 'Der Übungsmodus konnte nicht gestartet werden: ' + (e.message || e)); }
+  location.reload();
+}
+async function demoEnd() {
+  if (!await adminPinOk()) return;
+  if (!await confirmBox('Übungsmodus beenden?', 'Alle Übungsbelege und Änderungen aus dem Übungsmodus werden gelöscht. Danach arbeitet die Kasse wieder mit den echten Daten.', 'Beenden und zur echten Kasse', true)) return;
+  await DB.demoStop();
+  location.reload();
+}
+function demoSettingsEl() {
+  if (!DB.demo) return h('div', null,
+    h('div', { class: 'card pad center' }, h('p', null, 'Der Übungsmodus ist ausgeschaltet. Die Kasse bucht echte Verkäufe.'),
+      h('button', { class: 'btn big', onclick: demoBegin }, 'Übungsmodus starten')),
+    hint('Zum Einarbeiten und Testen: Im Übungsmodus kann alles ausprobiert werden – kassieren, stornieren, parken, Tagesabschluss, Berichte, Produkte ändern. Nichts davon gelangt in die echten Umsätze, in Berichte oder in die Cloud-Sicherung.'),
+    hint('Solange der Übungsmodus läuft, steht oben ein orangefarbener Balken. Belege tragen die Nummer „ÜB-…“ und den Vermerk „Übungsbeleg“. Beim Beenden wird alles Geübte gelöscht.'));
+  return h('div', null,
+    h('div', { class: 'card pad center' }, h('p', null, h('b', null, 'Der Übungsmodus ist eingeschaltet.')), h('p', { class: 'muted' }, 'Verkäufe zählen nicht. Die echten Daten sind unberührt und in dieser Zeit nicht sichtbar.'),
+      h('button', { class: 'btn big', onclick: demoEnd }, 'Übungsmodus beenden'),
+      h('p', null, h('button', { class: 'link', onclick: demoBegin }, 'Übungsdaten zurücksetzen'))),
+    hint('Echte Kunden bitte nicht im Übungsmodus kassieren: Diese Verkäufe wären nach dem Beenden verloren.'));
+}
+if (DB.demo) {
+  document.documentElement.classList.add('demo');
+  document.body.append(h('div', { id: 'demobar' }, h('span', null, h('b', null, 'ÜBUNGSMODUS'), ' · Verkäufe zählen nicht'), h('button', { onclick: demoEnd }, 'Beenden')));
+}
+
 boot();

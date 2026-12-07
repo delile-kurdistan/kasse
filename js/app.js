@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.5.2';
+const APP_VERSION = '1.6.0';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -376,7 +376,7 @@ function pageSlots(gid, page) {
 /* Raster passend zum Bildschirm: Kachelgröße bleibt (fast) gleich, Spalten und Zeilen richten sich nach dem Platz.
    Vorlage: 2048 x 1536 Einheiten bei 6 x 3 Kacheln (1 Einheit = --u). */
 function saleDims() {
-  const W = window.innerWidth, H = window.innerHeight, k = 0.9;
+  const W = window.innerWidth, H = window.innerHeight - (DB.demo ? 30 : 0), k = 0.9;
   const cols = Math.max(3, Math.floor((W + 14.5) / (173 * k)));
   const rows = Math.max(2, Math.floor((H - 150 * k - 14 * k + 4) / (202.5 * k)));
   const u = Math.min(W / (cols * 346 - 28), H / (321 + rows * 405));
@@ -596,6 +596,7 @@ function receiptEl(r) {
   for (const p of r.payments) el.append(row(p.method, fmt(p.amount)));
   if (r.given != null && r.change) { el.append(row('Gegeben', fmt(r.given)), row('Rückgeld', fmt(r.change))); }
   if (r.notes && r.notes.length) { el.append(h('hr')); r.notes.forEach((n) => el.append(h('div', { class: 'r-note' }, n))); }
+  if (r.demo) el.append(h('hr'), h('div', { class: 'r-demo' }, 'ÜBUNGSBELEG – kein echter Verkauf'));
   el.append(h('hr'), row('Beleg-Nr.: ' + r.nr, 'Kasse: ' + r.kasse), row('Datum: ' + dDate(r.ts), 'Zeit: ' + dTime(r.ts) + ':' + pad2(new Date(r.ts).getSeconds())));
   if (r.staff) el.append(row('Es bediente Sie:', r.staff));
   const t = r.tse || {};
@@ -1030,6 +1031,7 @@ async function reportPDF(rep) {
   const what = rep.title.replace(/^(Tagesabschluss|Zwischenstand|Wochenübersicht|Monatsübersicht|Jahresübersicht)\s*/, '');
   d.text(R, 46, kind, { size: 22, bold: true, color: '#ffffff', align: 'right' });
   d.text(R, 66, what, { size: 12, color: '#d6d6da', align: 'right' });
+  if (DB.demo) d.text(R, 24, 'ÜBUNGSMODUS – KEINE ECHTEN UMSÄTZE', { size: 9, bold: true, color: '#ff9f0a', align: 'right' });
   d.text(R, 83, 'Kasse ' + S.register.kasseId + (rep.nr != null ? '  ·  Abschluss Nr. ' + rep.nr : rep.typ === 'Offen' ? '  ·  noch nicht abgeschlossen' : ''), { size: 9, color: '#9a9a9f', align: 'right' });
   d.text(L, 125, [c.name, c.street, (c.zip + ' ' + c.city).trim(), c.taxNo ? 'St.-Nr. ' + c.taxNo : '', c.vatId ? 'USt-IdNr. ' + c.vatId : ''].filter(Boolean).join('  ·  '), { size: 8, color: C.mute });
   /* Kennzahlen */
@@ -1156,9 +1158,9 @@ async function viewBackup() {
   const doExport = async () => {
     const data = await DB.exportAll();
     data.settings = data.settings.filter((x) => x.key !== 'idleMedia'); // eigenes Bildschirmschoner-Motiv ist eine Binärdatei und bleibt außen vor
-    const blob = new Blob([JSON.stringify({ app: 'friseurmobil-kasse', format: 1, version: APP_VERSION, exported: new Date().toISOString(), data })], { type: 'application/json' });
+    const blob = new Blob([JSON.stringify({ app: 'friseurmobil-kasse', format: 1, version: APP_VERSION, exported: new Date().toISOString(), demo: DB.demo || undefined, data })], { type: 'application/json' });
     S.lastBackup = Date.now(); await DB.setSetting('lastBackup', S.lastBackup);
-    fileReady('Friseurmobil-Kasse-Sicherung_' + dISO(Date.now()) + '_' + dTime(Date.now()).replace(':', '') + '.json', blob, 'Bitte außerhalb des iPads aufbewahren (iCloud Drive, USB-Stick, E-Mail an dich selbst).');
+    fileReady('Friseurmobil-Kasse-' + (DB.demo ? 'UEBUNG' : 'Sicherung') + '_' + dISO(Date.now()) + '_' + dTime(Date.now()).replace(':', '') + '.json', blob, 'Bitte außerhalb des iPads aufbewahren (iCloud Drive, USB-Stick, E-Mail an dich selbst).');
     render();
   };
   const doImport = () => {
@@ -1168,6 +1170,7 @@ async function viewBackup() {
       let j;
       try { j = JSON.parse(await f.text()); } catch (e) { return info('Import nicht möglich', 'Die Datei ist keine gültige Sicherung.'); }
       if (!j || j.app !== 'friseurmobil-kasse' || !j.data || !Array.isArray(j.data.receipts) || !Array.isArray(j.data.settings)) return info('Import nicht möglich', 'Die Datei ist keine Sicherung der Friseurmobil Kasse.');
+      if (j.demo && !DB.demo) return info('Import nicht möglich', 'Diese Datei stammt aus dem Übungsmodus und enthält keine echten Verkäufe. Sie kann nicht in die echte Kasse eingespielt werden.');
       const ok = await confirmBox('Sicherung einspielen?', 'Sicherung vom ' + String(j.exported).slice(0, 16).replace('T', ' ') + ' mit ' + j.data.receipts.length + ' Belegen.\n\nACHTUNG: Alle Daten auf diesem Gerät (' + recs.length + ' Belege) werden vollständig ersetzt.', 'Alles ersetzen', true);
       if (!ok) return;
       await DB.replaceAll(j.data); await loadState(); S.cart = newCart();
@@ -1220,11 +1223,12 @@ async function viewAudit() {
 
 /* ---------- Einstellungen ---------- */
 async function viewSettings() {
-  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['ueber', 'Über']];
+  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['demo', 'Übungsmodus'], ['ueber', 'Über']];
   const saveCo = () => DB.setSetting('company', S.company);
   const saveOps = () => DB.setSetting('ops', S.ops);
   let detail, right = null;
-  if (S.setTab === 'beleg') {
+  if (S.setTab === 'demo') detail = demoSettingsEl();
+  else if (S.setTab === 'beleg') {
     const c = S.company;
     const F = (label, key, o) => fText(label, c[key], (v) => { c[key] = v; saveCo(); }, o);
     right = h('button', { class: 'link', onclick: () => showReceipt({ nr: 'TEST', ts: Date.now(), type: 'test', kasse: S.register.kasseId, lines: [{ name: 'Herren Haarschnitt', qty: 1, price: 1700, vat: 19, base: 1700, discount: 0, gross: 1700 }], total: 1700, vatRows: [{ rate: 19, net: 1429, tax: 271, gross: 1700 }], payments: [{ method: 'Bar', amount: 1700 }], given: 2000, change: 300, notes: ['Testdruck – kein Beleg'], tse: null }) }, 'Testdruck');
