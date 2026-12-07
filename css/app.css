@@ -260,3 +260,18 @@ body.v-sale #app { padding: 0; align-items: center; justify-content: center; }
 .dots { position: absolute; left: 0; right: 0; bottom: calc(2 * var(--u)); display: flex; justify-content: center; gap: calc(14 * var(--u)); pointer-events: none; }
 .dots button { pointer-events: auto; width: calc(14 * var(--u)); height: calc(14 * var(--u)); border-radius: 50%; background: #55555a; }
 .dots button.on { background: #fff; }
+
+/* Kacheln sind <div>, damit Safari das Raster zuverlässig darstellt */
+.tile { cursor: pointer; text-align: center; outline: 0; }
+.sale.fx .tile .pic { height: calc(318 * var(--u)); width: calc(318 * var(--u)); }
+.grid.edit .tile .pic { height: 100%; }
+/* Profilauswahl */
+.who { font-size: 22px; font-weight: 600; margin-top: 6px; }
+.profiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 34px; max-width: 900px; margin: 6px 0 14px; }
+.profile { display: flex; flex-direction: column; align-items: center; gap: 12px; width: 150px; font-size: 18px; font-weight: 500; }
+.profile span:last-child { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.avatar { display: block; width: 128px; height: 128px; border-radius: 50%; background-size: cover; background-position: center; color: #fff; font-size: 46px; font-weight: 600; line-height: 128px; text-align: center; box-shadow: 0 6px 18px rgba(0,0,0,.18); }
+.avatar.sm { width: 56px; height: 56px; line-height: 56px; font-size: 20px; box-shadow: none; flex: none; }
+.profile:active .avatar { transform: scale(.95); filter: brightness(.9); }
+.home-logo { max-height: 130px; }
+.danger-text { color: var(--red); justify-content: center; }
