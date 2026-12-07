@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -142,6 +142,24 @@ async function seed() {
   await DB.setSetting('seeded', Date.now());
 }
 
+/* Einmalige Datenanpassung für Version 1.1: mitgelieferte Produktfotos, Logo, zweite Seite zum Wischen. */
+async function migrate() {
+  if (await DB.getSetting('dataVersion', 1) >= 2) return;
+  const IMG = ['herren', 'bart', 'augen', 'waschen', 'damen', 'wachsg', 'bartf', 'shampoo', 'wachs', 'tru', 'mobil', 'capri'];
+  const products = await DB.all('products');
+  for (const p of products) if (IMG.includes(p.id) && !p.img) { p.img = 'img/' + p.id + '.jpg'; await DB.put('products', p); }
+  const co = await DB.getSetting('company', {});
+  if (!co.logo) { co.logo = 'img/logo.png'; await DB.setSetting('company', co); }
+  const layout = await DB.getSetting('layout', null);
+  if (layout && layout.groups.root.pages.length === 1) {
+    const used = new Set();
+    for (const g of Object.values(layout.groups)) for (const pg of g.pages) for (const x of pg) if (x && x.t === 'p') used.add(x.id);
+    const free = products.filter((p) => !used.has(p.id)).sort((a, b) => a.name.localeCompare(b.name, 'de')).slice(0, SLOTS);
+    if (free.length) { const pg = emptyPage(); free.forEach((p, i) => { pg[i] = { t: 'p', id: p.id }; }); layout.groups.root.pages.push(pg); await DB.setSetting('layout', layout); }
+  }
+  await DB.setSetting('dataVersion', 2);
+}
+
 /* ---------- Dialoge ---------- */
 function modal(el, o) {
   o = o || {};
@@ -249,6 +267,7 @@ async function render() {
   if (my !== renderToken) return;
   document.body.className = 'v-' + S.view;
   $('#app').replaceChildren(el);
+  if (el.onMounted) el.onMounted();
 }
 function go(view) { S.view = view; return render(); }
 
@@ -307,7 +326,12 @@ function slotInfo(slot) {
   if (!slot) return null;
   if (slot.t === 'p') { const p = product(slot.id); return p && { label: p.name, img: p.img, color: p.color, short: p.short || shortOf(p.name) }; }
   if (slot.t === 'd') { const d = discount(slot.id); return d && { label: d.name, ic: 'percent' }; }
-  if (slot.t === 'g') { const g = S.layout.groups[slot.id]; return g && { label: g.name, ic: 'folder' }; }
+  if (slot.t === 'g') {
+    const g = S.layout.groups[slot.id]; if (!g) return null;
+    const mosaic = [];
+    for (const pg of g.pages) for (const x of pg) { if (x && x.t === 'p' && product(x.id) && mosaic.length < 9) mosaic.push(product(x.id)); }
+    return mosaic.length ? { label: g.name, mosaic } : { label: g.name, ic: 'folder' };
+  }
   if (slot.t === 'f') return slot.fn === 'note' ? { label: 'Notiz', ic: 'note' } : { label: 'Gutscheinzahlung', ic: 'gift' };
   if (slot.t === 'back') return { label: 'Zurück', ic: 'back' };
   return null;
@@ -316,7 +340,8 @@ function tileEl(slot, onTap, extraCls) {
   const i = slotInfo(slot);
   if (!i) return h('button', { class: 'tile free ' + (extraCls || ''), onclick: onTap ? () => onTap(slot) : null }, h('div', { class: 'pic' }), h('div', { class: 'cap' }, ''));
   const pic = h('div', { class: 'pic' + (i.ic ? ' fn' : '') });
-  if (i.img) pic.style.backgroundImage = 'url(' + JSON.stringify(i.img) + ')';
+  if (i.mosaic) { pic.className = 'pic mosaic'; i.mosaic.forEach((p) => { const c = h('i'); if (p.img) c.style.backgroundImage = 'url(' + JSON.stringify(p.img) + ')'; else c.style.background = p.color; pic.append(c); }); }
+  else if (i.img) pic.style.backgroundImage = 'url(' + JSON.stringify(i.img) + ')';
   else if (i.ic) pic.append(icon(i.ic));
   else { pic.style.background = i.color; pic.textContent = i.short; }
   return h('button', { class: 'tile ' + (extraCls || ''), onclick: () => onTap(slot) }, pic, h('div', { class: 'cap' }, i.label));
@@ -346,14 +371,18 @@ function viewSale() {
   if (cart.voucher) left.append(h('button', { class: 'chip', onclick: () => { cart.voucher = 0; render(); } }, 'Gutschein ' + fmt(cart.voucher)));
   cart.notes.forEach((n, idx) => left.append(h('button', { class: 'chip', onclick: () => { cart.notes.splice(idx, 1); render(); } }, 'Notiz: ' + n)));
   const bar = h('header', { class: 'cartbar' }, left, h('div', { class: 'total' }, fmt(c.total)),
-    cart.items.length ? h('button', { class: 'paybtn', 'aria-label': 'Verkauf abschließen', onclick: checkout }, icon('check')) : null);
+    cart.items.length ? h('button', { class: 'paybtn', 'aria-label': 'Verkauf abschließen', onclick: checkout }, icon('check')) : h('span', { class: 'paybtn ghost' }));
   const g = S.layout.groups[S.group];
-  const grid = h('div', { class: 'grid' }, pageSlots(S.group, S.page).map((s) => tileEl(s, saleTap)));
-  const nav = g.pages.length > 1 ? h('div', { class: 'pagenav' },
-    h('button', { disabled: S.page === 0, onclick: () => { S.page--; render(); } }, '‹ Vorherige Seite'),
-    h('span', null, (S.group !== 'root' ? g.name + ' · ' : '') + 'Seite ' + (S.page + 1) + ' von ' + g.pages.length),
-    h('button', { disabled: S.page >= g.pages.length - 1, onclick: () => { S.page++; render(); } }, 'Nächste Seite ›')) : null;
-  return h('div', { class: 'sale' }, bar, grid, nav);
+  if (S.page >= g.pages.length) S.page = 0;
+  const pager = h('div', { class: 'pager' }, g.pages.map((_, i) => h('div', { class: 'grid' }, pageSlots(S.group, i).map((s) => tileEl(s, saleTap)))));
+  const dots = g.pages.length > 1 ? h('div', { class: 'dots' }, g.pages.map((_, i) => h('button', { class: i === S.page ? 'on' : '', 'aria-label': 'Seite ' + (i + 1), onclick: () => pager.scrollTo({ left: i * pager.clientWidth, behavior: 'smooth' }) }))) : null;
+  pager.addEventListener('scroll', () => {
+    const p = Math.round(pager.scrollLeft / Math.max(1, pager.clientWidth));
+    if (p !== S.page && p >= 0 && p < g.pages.length) { S.page = p; if (dots) [...dots.children].forEach((d, i) => d.classList.toggle('on', i === p)); }
+  }, { passive: true });
+  const el = h('div', { class: 'sale fx' }, bar, pager, dots);
+  el.onMounted = () => { pager.scrollLeft = S.page * pager.clientWidth; };
+  return el;
 }
 async function saleTap(slot) {
   if (!slot) return;
@@ -1050,6 +1079,7 @@ async function boot() {
   try {
     await DB.open();
     if (!await DB.getSetting('seeded', 0)) await seed();
+    await migrate();
     await loadState();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     await render();
