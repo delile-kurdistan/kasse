@@ -80,8 +80,12 @@ async function loginStaff(p, target) {
   go('sale');
 }
 async function openAdmin() {
-  const ap = await DB.getSetting('adminPin', '');
-  if (ap && !S.adminOk) {
+  let ap = await DB.getSetting('adminPin', '');
+  if (!ap) { // Der Admin-Bereich ist immer geschützt: beim ersten Öffnen wird die PIN festgelegt.
+    if (!await ask('Admin-PIN festlegen', 'Der Admin-Bereich ist mit einer PIN geschützt (4 bis 8 Ziffern). Lege sie jetzt fest und merke sie dir gut: Ohne diese PIN kommt niemand mehr in die Administration.', [{ label: 'PIN festlegen', value: true, cls: 'strong' }, { label: 'Abbrechen', value: false }])) return;
+    ap = await setPinFlow('admin', 'Administration'); if (!ap) return;
+    await DB.setSetting('adminPin', ap); toast('Admin-PIN gespeichert');
+  } else if (!S.adminOk) {
     const pin = await pinPad('Admin-PIN'); if (pin == null) return;
     if (await pinHash('admin', pin) !== ap) { toast('Falsche PIN'); return; }
   }

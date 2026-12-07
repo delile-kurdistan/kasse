@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.4.6';
+const APP_VERSION = '1.4.7';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -1234,8 +1234,8 @@ async function viewSettings() {
     detail = h('div', null,
       h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Admin-PIN für die Administration'), h('span', { class: 'muted' }, adminPin ? 'festgelegt' : 'nicht gesetzt'),
         h('button', { class: 'link', onclick: async () => { const x = await setPinFlow('admin', 'Administration'); if (x) { await DB.setSetting('adminPin', x); toast('Admin-PIN gespeichert'); render(); } } }, adminPin ? 'Ändern' : 'Festlegen'),
-        adminPin && h('button', { class: 'link', onclick: async () => { await DB.setSetting('adminPin', ''); render(); } }, 'Entfernen'))),
-      hint('Mit Admin-PIN ist die Administration (Dashboard, Freigaben, Einstellungen) nur für dich zugänglich. PIN gut merken: Ohne sie kommt niemand mehr in die Administration.'),
+      )),
+      hint('Die Administration (Dashboard, Freigaben, Berichte, Einstellungen) ist immer mit der Admin-PIN geschützt und wird bei jedem Öffnen abgefragt. PIN gut merken: Ohne sie kommt niemand mehr in die Administration.'),
       S.staff.map((p) => h('div', { class: 'card' },
         h('div', { class: 'row' }, avatarEl(p, 'sm'), h('div', { class: 'btnrow grow' },
           h('button', { class: 'link', onclick: async () => { const d = await pickImage(400); if (d) { p.img = d; await saveStaff(); render(); } } }, 'Foto wählen'),
