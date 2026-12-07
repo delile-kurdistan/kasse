@@ -384,3 +384,6 @@ body.v-sale #app { padding: 0; align-items: center; justify-content: center; }
 .tabbar { min-height: 62px; padding-bottom: 0; }
 .tab-ver { bottom: 4px; }
 #idle { transition: opacity .4s; } #idle.closing { opacity: 0; }
+/* 1.4.5: Leiste bleibt bündig; das Hermes-Symbol sitzt etwas höher, damit der Wischbalken des iPads es nicht überdeckt */
+.tabbar .hermes { align-self: flex-start; min-height: 0; height: 62px; align-items: flex-start; padding-top: 3px; }
+.tabbar .hermes img { width: 40px; height: 40px; border-radius: 10px; }
