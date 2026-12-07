@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.4.7';
+const APP_VERSION = '1.5.0';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -85,7 +85,7 @@ function newCart() { return { items: [], saleDisc: null, notes: [], voucher: 0 }
 function defaults() {
   return {
     company: { name: 'Friseurmobil Cut & Drive UG (haftungsbeschränkt)', street: 'Hagelstr. 2', zip: '45731', city: 'Waltrop', country: 'Deutschland', taxNo: '', vatId: '', contact: 'www.friseurmobil.de', header: '', footer: 'Vielen Dank für Ihren Besuch!', logo: '' },
-    ops: { cash: true, card: false, change: true, instant: false, autoPdf: true, reportMail: 'info@friseurmobil.de' },
+    ops: { cash: true, card: false, change: true, instant: false, autoPdf: true, reportMail: 'info@friseurmobil.de', idleOn: true, idleSec: 60, idleFit: 'cover', idleHint: true, idleHome: true },
     register: { kasseId: '1' },
     tse: { provider: 'none', fiskaly: { baseUrl: '', tssId: '', clientId: '' } }
   };
@@ -1152,6 +1152,7 @@ async function viewBackup() {
   try { if (navigator.storage && navigator.storage.persisted) persisted = await navigator.storage.persisted(); if (navigator.storage && navigator.storage.estimate) est = await navigator.storage.estimate(); } catch (e) { /* nicht verfügbar */ }
   const doExport = async () => {
     const data = await DB.exportAll();
+    data.settings = data.settings.filter((x) => x.key !== 'idleMedia'); // eigenes Bildschirmschoner-Motiv ist eine Binärdatei und bleibt außen vor
     const blob = new Blob([JSON.stringify({ app: 'friseurmobil-kasse', format: 1, version: APP_VERSION, exported: new Date().toISOString(), data })], { type: 'application/json' });
     S.lastBackup = Date.now(); await DB.setSetting('lastBackup', S.lastBackup);
     fileReady('Friseurmobil-Kasse-Sicherung_' + dISO(Date.now()) + '_' + dTime(Date.now()).replace(':', '') + '.json', blob, 'Bitte außerhalb des iPads aufbewahren (iCloud Drive, USB-Stick, E-Mail an dich selbst).');
@@ -1216,7 +1217,7 @@ async function viewAudit() {
 
 /* ---------- Einstellungen ---------- */
 async function viewSettings() {
-  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['ueber', 'Über']];
+  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['idle', 'Bildschirmschoner'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['ueber', 'Über']];
   const saveCo = () => DB.setSetting('company', S.company);
   const saveOps = () => DB.setSetting('ops', S.ops);
   let detail, right = null;
@@ -1250,6 +1251,8 @@ async function viewSettings() {
         } }, 'Profil löschen'))),
       h('button', { class: 'btn block', onclick: async () => { S.staff.push({ id: uid(), name: 'Mitarbeiter ' + (S.staff.length + 1), color: COLORS[S.staff.length % COLORS.length], img: '' }); await saveStaff(); render(); } }, 'Mitarbeiterprofil anlegen'),
       hint('Sterne „Auto“ richten sich nach dem Umsatz der letzten 30 Tage im Vergleich zum besten Profil; mit 1 bis 5 legst du sie selbst fest. Sind Profile angelegt, zeigt das Hauptmenü die Profilauswahl. Nach jedem abgeschlossenen Verkauf kehrt die Kasse dorthin zurück. Jeder Beleg merkt sich, wer kassiert hat; die Berichte zeigen den Umsatz je Mitarbeiter. Ohne Profile startet der Verkauf wie bisher über „Verkauf starten“.'));
+  } else if (S.setTab === 'idle') {
+    detail = await idleSettingsEl();
   } else if (S.setTab === 'kasse') {
     const st = await TSE.provider().status();
     const seq = await DB.getSetting('receiptSeq', 0), cseq = await DB.getSetting('closingSeq', 0);

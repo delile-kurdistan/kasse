@@ -390,3 +390,9 @@ body.v-sale #app { padding: 0; align-items: center; justify-content: center; }
 /* 1.4.6: Hermes-Symbol senkrecht mittig in der Leiste */
 .tabbar .hermes { align-self: stretch; height: auto; min-height: 62px; align-items: center; padding-top: 0; }
 .tabbar .hermes img { width: 44px; height: 44px; border-radius: 11px; }
+
+/* 1.5.0: Bildschirmschoner einstellbar */
+#idle .idle-media { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#idle .idle-media.cover { object-fit: cover; } #idle .idle-media.contain { object-fit: contain; }
+.link-text { color: var(--lime-d); font-weight: 500; }
+.card .seg { flex-wrap: wrap; }
