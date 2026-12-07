@@ -150,7 +150,7 @@ tabbar = function (active) {
     h('button', { class: 'hermes', 'aria-label': 'Hermes-Hilfe', onclick: () => go('help') }, h('img', { src: 'img/hermes.jpg', alt: 'Hermes-Hilfe' })),
     h('button', { class: active === 'admin' ? 'on' : '', onclick: openAdmin }, icon('lock'), 'Administration'),
     tabStatEl(),
-    h('span', { class: 'tab-ver' }, 'Version ' + APP_VERSION + ' · Kasse ' + S.register.kasseId));
+    h('span', { class: 'tab-ver' }, h('span', null, 'Version ' + APP_VERSION), h('span', null, 'Kasse ' + S.register.kasseId)));
 };
 
 /* ---------- Mein Profil ---------- */
