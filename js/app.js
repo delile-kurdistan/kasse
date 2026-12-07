@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.4.1';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -402,6 +402,7 @@ function viewSale() {
   const filled = cart.items.length || cart.saleDisc || cart.notes.length || cart.voucher;
   const left = h('div', { class: 'cart-items' });
   if (!filled) left.append(h('button', { class: 'endbtn', onclick: () => go('home') }, icon('x'), h('span', null, 'Beenden')));
+  if (!filled && S.parked.length) left.append(h('button', { class: 'chip parkchip', onclick: () => showParked() }, h('b', null, 'P'), S.parked.length + ' geparkt'));
   cart.items.forEach((it, idx) => {
     const p = product(it.pid);
     const th = h('button', { class: 'thumb', title: it.name + ' entfernen', onclick: () => { cart.items.splice(idx, 1); render(); } });
@@ -414,7 +415,6 @@ function viewSale() {
   if (cart.voucher) left.append(h('button', { class: 'chip', onclick: () => { cart.voucher = 0; render(); } }, 'Gutschein ' + fmt(cart.voucher)));
   cart.notes.forEach((n, idx) => left.append(h('button', { class: 'chip', onclick: () => { cart.notes.splice(idx, 1); render(); } }, 'Notiz: ' + n)));
   const bar = h('header', { class: 'cartbar' }, left, h('div', { class: 'total' }, fmt(c.total)),
-    h('button', { class: 'parkbtn', 'aria-label': cart.items.length ? 'Vorgang parken' : 'Geparkte Vorgänge', onclick: () => parkTap() }, 'P', S.parked.length ? h('i', null, String(S.parked.length)) : null),
     cart.items.length ? h('button', { class: 'paybtn', 'aria-label': 'Verkauf abschließen', onclick: checkout }, icon('check')) : h('span', { class: 'paybtn ghost' }));
   const g = S.layout.groups[S.group];
   const dim = saleDims();
@@ -484,7 +484,13 @@ function payDialog(due, methods) {
       if (method === 'Bar' && given != null && given < due) { toast('Der gegebene Betrag ist kleiner als die Summe.'); return; }
       close(); res({ method, given: method === 'Bar' ? (given == null ? due : given) : null });
     };
-    const body = h('div', { class: 'paygrid' }, entry.pad, h('div', { class: 'bills' }, notes), h('button', { class: 'pay-ok', 'aria-label': 'Bestätigen', onclick: ok }, icon('check')));
+    const park = async () => {
+      const name = await promptText('Vorgang parken', '', 'Name oder Notiz, z. B. Kundenname');
+      if (name == null) return;
+      close(); res({ park: true, name });
+    };
+    const body = h('div', { class: 'paygrid' }, entry.pad, h('div', { class: 'bills' }, notes),
+      h('div', { class: 'pay-actions' }, h('button', { class: 'pay-park', 'aria-label': 'Vorgang parken', onclick: park }, h('b', null, 'P')), h('button', { class: 'pay-ok', 'aria-label': 'Bestätigen', onclick: ok }, icon('check'))));
     const el = h('div', { class: 'paybox' },
       h('div', { class: 'dlg-head' }, h('span', null, 'Gegebenen Betrag eingeben'), h('button', { class: 'dlg-x', 'aria-label': 'Schließen', onclick: () => { close(); res(null); } }, icon('x'))),
       seg,
@@ -510,6 +516,7 @@ async function checkout() {
     if (due > 0 && !S.ops.instant && (methods.length > 1 || (S.ops.change && methods[0] === 'Bar'))) {
       pay = await payDialog(due, methods);
       if (!pay) return;
+      if (pay.park) { await parkCart(pay.name); return; }
     }
     const payments = [];
     if (voucher > 0) payments.push({ method: 'Gutschein', amount: voucher });
