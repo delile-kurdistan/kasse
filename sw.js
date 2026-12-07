@@ -2,7 +2,7 @@
    Speichert alle App-Dateien im Cache, damit die Kasse ohne Internet läuft.
    WICHTIG: Bei jeder Änderung an der App die VERSION erhöhen,
    sonst laden die iPads weiter die alte Fassung aus dem Cache. */
-const VERSION = 'fm-kasse-1.1.0';
+const VERSION = 'fm-kasse-1.1.1';
 const FILES = [
   './',
   './index.html',
@@ -32,7 +32,8 @@ const FILES = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' umgeht den Zwischenspeicher des Browsers, damit garantiert die neuen Dateien geladen werden.
+  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
