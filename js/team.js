@@ -429,10 +429,22 @@ function showIdle() {
   const v = h('video', { src: 'media/idle.mp4', autoplay: true, loop: true, muted: true, playsInline: true });
   v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
   const o = h('div', { id: 'idle' }, v, h('span', null, 'Zum Fortfahren tippen'));
-  o.addEventListener('pointerdown', (e) => {
-    e.stopPropagation(); o.remove(); armIdle();
-    if (S.view === 'sale' && !S.cart.items.length && S.staff.length) { S.user = null; go('home'); }
-  });
+  /* Der erste Tipp beendet nur den Ruhebildschirm. Er wird vollständig abgefangen,
+     damit darunter nichts ausgelöst wird; erst nach kurzer Sperre ist die Kasse wieder bedienbar. */
+  let closing = false;
+  const swallow = (e) => { e.stopPropagation(); if (e.cancelable) e.preventDefault(); };
+  const end = (e) => {
+    swallow(e);
+    if (closing) return; closing = true;
+    v.pause(); o.classList.add('closing');
+    setTimeout(() => {
+      o.remove(); armIdle();
+      if (S.view === 'sale' && !S.cart.items.length && S.staff.length) { S.user = null; go('home'); }
+    }, 450);
+  };
+  ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchmove'].forEach((ev) => o.addEventListener(ev, swallow, { passive: false }));
+  o.addEventListener('touchend', end, { passive: false });
+  o.addEventListener('click', end);
   document.body.append(o);
   const pr = v.play(); if (pr && pr.catch) pr.catch(() => {});
 }
