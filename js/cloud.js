@@ -1,7 +1,7 @@
 /* Cloud-Sicherung in Google Drive über den Vermittlungsdienst "kasse-drive".
    Solange CLOUD_URL leer ist, ist die Funktion nicht eingerichtet und bleibt ausgeschaltet. */
 'use strict';
-const CLOUD_URL = ''; // z. B. https://PROJEKT.supabase.co/functions/v1/kasse-drive  (wird bei der Einrichtung eingetragen)
+const CLOUD_URL = 'https://iqbjxzcybtdytmnovlpj.supabase.co/functions/v1/kasse-drive'; // z. B. https://PROJEKT.supabase.co/functions/v1/kasse-drive  (wird bei der Einrichtung eingetragen)
 const Cloud = (() => {
   let st = { deviceId: '', key: '', connected: false, email: '', lastUpload: 0, lastTry: 0, lastError: '', dirty: false };
   let timer = 0, busy = false;
