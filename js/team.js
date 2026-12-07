@@ -98,7 +98,9 @@ async function healthWarnings(recs) {
   const st = await TSE.provider().status();
   if (!st.ok) w.push('TSE nicht angebunden: Belege werden gespeichert, aber nicht signiert. Die Kasse ist so nicht für den Echtbetrieb mit Bargeld zugelassen (KassenSichV).');
   const days = S.lastBackup ? Math.floor((Date.now() - S.lastBackup) / 864e5) : null;
-  if (days == null) w.push('Es wurde noch keine Sicherung erstellt (Administration › Sicherung).');
+  const cloudOn = typeof Cloud !== 'undefined' && Cloud.state().connected;
+  if (cloudOn) { /* Cloud-Sicherung läuft automatisch */ }
+  else if (days == null) w.push('Es wurde noch keine Sicherung erstellt (Administration › Sicherung).');
   else if (days >= 3) w.push('Die letzte Sicherung ist ' + days + ' Tage alt. Bitte unter Administration › Sicherung eine neue erstellen.');
   try {
     if (navigator.storage) {
@@ -116,6 +118,7 @@ async function healthWarnings(recs) {
   if (old) w.push(old + ' geparkte(r) Vorgang/Vorgänge von einem früheren Tag sind noch offen.');
   const req = S.parked.filter((p) => p.delReq).length;
   if (req) w.push(req + ' Löschanfrage(n) für geparkte Vorgänge warten auf Freigabe (Administration › Freigaben).');
+  if (typeof Cloud !== 'undefined') Cloud.warnings().forEach((x) => w.push(x));
   if (S.saveError) w.push('VORSICHT: Beim Speichern ist ein Fehler aufgetreten: ' + S.saveError);
   return w;
 }

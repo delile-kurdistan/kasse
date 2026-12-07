@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -109,6 +109,7 @@ async function loadState() {
   S.parked = await DB.getSetting('parked', []);
   if (!S.staff.some((p) => p.id === S.user)) S.user = null;
   TSE.configure(S.tse);
+  if (typeof Cloud !== 'undefined') await Cloud.load();
 }
 const saveLayout = () => DB.setSetting('layout', S.layout);
 const product = (id) => S.products.find((p) => p.id === id);
@@ -553,6 +554,7 @@ async function saveReceipt(rec) {
   }
   rec.tse = tse;
   await DB.put('receipts', rec);
+  if (typeof Cloud !== 'undefined') Cloud.dirty();
   return rec;
 }
 async function stornoReceipt(orig) {
@@ -899,6 +901,7 @@ async function doClosing() {
   if (!ok) return;
   const closing = await DB.closeDay((n, recs) => recs.length ? { id: n, nr: n, ts: Date.now(), dateTs: Math.min(...recs.map((r) => r.ts)), kasse: S.register.kasseId, count: recs.length, total: recs.reduce((a, r) => a + r.total, 0) } : null);
   if (!closing) return info('Kein offener Tag', 'Es gab nichts abzuschließen.');
+  if (typeof Cloud !== 'undefined') Cloud.dirty();
   S.repMode = 'tag'; S.repSel = 'c' + closing.id; S.autoShare = !!S.ops.autoPdf;
   await go('reports');
   toast('Tagesabschluss ' + closing.nr + ' erstellt');
@@ -1217,7 +1220,7 @@ async function viewAudit() {
 
 /* ---------- Einstellungen ---------- */
 async function viewSettings() {
-  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['idle', 'Bildschirmschoner'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['ueber', 'Über']];
+  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['ueber', 'Über']];
   const saveCo = () => DB.setSetting('company', S.company);
   const saveOps = () => DB.setSetting('ops', S.ops);
   let detail, right = null;
@@ -1251,6 +1254,8 @@ async function viewSettings() {
         } }, 'Profil löschen'))),
       h('button', { class: 'btn block', onclick: async () => { S.staff.push({ id: uid(), name: 'Mitarbeiter ' + (S.staff.length + 1), color: COLORS[S.staff.length % COLORS.length], img: '' }); await saveStaff(); render(); } }, 'Mitarbeiterprofil anlegen'),
       hint('Sterne „Auto“ richten sich nach dem Umsatz der letzten 30 Tage im Vergleich zum besten Profil; mit 1 bis 5 legst du sie selbst fest. Sind Profile angelegt, zeigt das Hauptmenü die Profilauswahl. Nach jedem abgeschlossenen Verkauf kehrt die Kasse dorthin zurück. Jeder Beleg merkt sich, wer kassiert hat; die Berichte zeigen den Umsatz je Mitarbeiter. Ohne Profile startet der Verkauf wie bisher über „Verkauf starten“.'));
+  } else if (S.setTab === 'cloud') {
+    detail = await cloudSettingsEl();
   } else if (S.setTab === 'idle') {
     detail = await idleSettingsEl();
   } else if (S.setTab === 'kasse') {
