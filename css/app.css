@@ -354,3 +354,16 @@ body.v-sale #app { padding: 0; align-items: center; justify-content: center; }
 }
 @media (max-width: 820px) { .kpis { grid-template-columns: repeat(2, 1fr); } .cal-d b { font-size: 28px; } .week { grid-template-columns: repeat(4, 1fr); } }
 .cal-dots { left: auto; bottom: auto; top: 4px; right: 4px; }
+
+/* 1.4.1: Parken dezent im Bezahlfenster, Kassenleiste wieder wie in der Vorlage */
+.sale.fx .cartbar { padding-right: calc(75 * var(--u)); }
+.sale.fx .total { margin: 0 calc(83 * var(--u)) 0 calc(30 * var(--u)); }
+.pay-actions { display: flex; gap: 6px; }
+.pay-actions .pay-ok { flex: 1; }
+.pay-park { flex: 0 0 76px; min-height: 76px; border-radius: 4px; background: #f1f1f4; display: flex; align-items: center; justify-content: center; }
+.pay-park b { width: 34px; height: 34px; border-radius: 7px; border: 2px solid #8a9bb8; color: #5b6f92; font-size: 22px; line-height: 30px; text-align: center; }
+.pay-park:active { background: #d9d9de; }
+.parkchip { background: none; color: #5b6f92; display: inline-flex; align-items: center; gap: 8px; margin-left: 10px; }
+.parkchip b { display: inline-block; width: 26px; height: 26px; border-radius: 6px; border: 2px solid #8a9bb8; line-height: 22px; text-align: center; font-size: 16px; }
+.sale.fx .parkchip { font-size: calc(28 * var(--u)); margin-left: calc(30 * var(--u)); }
+@media (max-height: 640px) { .pay-park { min-height: 58px; } }

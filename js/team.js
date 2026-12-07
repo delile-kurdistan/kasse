@@ -170,7 +170,7 @@ async function viewProfile() {
         h('button', { class: 'btn', onclick: async () => { const x = await staffStatement(p, 'woche', recs); fileReady(x.name, x.blob); } }, 'Wochenquittung'),
         h('button', { class: 'btn', onclick: async () => { const x = await staffStatement(p, 'monat', recs); fileReady(x.name, x.blob); } }, 'Monatsquittung')),
       hint('Die Quittung zeigt Anwesenheit, Stunden, Verkäufe und Umsatz als PDF. Über „Teilen“ lässt sie sich drucken oder versenden.'),
-      mine.length ? [h('div', { class: 'sect-title' }, 'MEINE GEPARKTEN VORGÄNGE'), h('div', { class: 'card' }, mine.map((x) => kv(dDate(x.ts) + ' ' + dTime(x.ts) + (x.delReq ? ' · Löschung beantragt' : ''), fmt(x.total))))] : null));
+      mine.length ? [h('div', { class: 'sect-title' }, 'MEINE GEPARKTEN VORGÄNGE'), h('div', { class: 'card' }, mine.map((x) => kv((x.name ? x.name + ' · ' : '') + dDate(x.ts) + ' ' + dTime(x.ts) + (x.delReq ? ' · Löschung beantragt' : ''), fmt(x.total))))] : null));
 }
 
 /* Wochen-/Monatsquittung eines Mitarbeiters als PDF */
@@ -217,23 +217,23 @@ async function staffStatement(p, mode, recs) {
 }
 
 /* ---------- Parken ---------- */
-async function parkTap() {
+async function parkCart(name) {
   const c = S.cart;
-  if (!c.items.length) return showParked();
+  if (!c.items.length) return;
   const p = currentStaff();
-  S.parked.push({ id: uid(), ts: Date.now(), staffId: S.user || '', staff: p ? p.name : '', cart: c, total: calcCart(c).total, delReq: null });
+  S.parked.push({ id: uid(), ts: Date.now(), name: name || '', staffId: S.user || '', staff: p ? p.name : '', cart: c, total: calcCart(c).total, delReq: null });
   await saveParked();
   S.cart = newCart(); S.group = 'root'; S.page = 0;
   if (S.staff.length) { S.user = null; S.view = 'home'; }
   await render();
-  toast('Vorgang geparkt – noch nicht abgerechnet');
+  toast('Geparkt' + (name ? ': ' + name : '') + ' – noch nicht abgerechnet');
 }
 function showParked() {
   let close;
   const rows = S.parked.slice().sort((a, b) => b.ts - a.ts).map((p) => {
     const own = !S.staff.length || p.staffId === S.user;
     return h('div', { class: 'row parked' },
-      h('div', { class: 'grow' }, h('strong', null, fmt(p.total) + ' · ' + p.cart.items.map((i) => i.name).join(', ')),
+      h('div', { class: 'grow' }, h('strong', null, (p.name ? p.name + ' · ' : '') + fmt(p.total) + ' · ' + p.cart.items.map((i) => i.name).join(', ')),
         h('div', { class: 'muted small' }, dDate(p.ts) + ' ' + dTime(p.ts) + (p.staff ? ' · ' + p.staff : '') + (p.delReq ? ' · Löschung beantragt: ' + p.delReq.reason : ''))),
       own ? [h('button', { class: 'link strong', onclick: async () => { close(); S.cart = p.cart; S.parked = S.parked.filter((x) => x !== p); await saveParked(); render(); } }, 'Fortsetzen'),
         !p.delReq && h('button', { class: 'link danger-link', onclick: async () => {
@@ -243,7 +243,7 @@ function showParked() {
   });
   const el = h('div', { class: 'picker' },
     h('div', { class: 'dlg-head' }, h('span', null, 'Geparkte Vorgänge'), h('button', { class: 'dlg-x', onclick: () => close() }, icon('x'))),
-    h('div', { class: 'picker-list' }, rows.length ? rows : h('p', { class: 'empty' }, 'Keine geparkten Vorgänge. Zum Parken zuerst Produkte wählen und dann auf „P“ tippen.')),
+    h('div', { class: 'picker-list' }, rows.length ? rows : h('p', { class: 'empty' }, 'Keine geparkten Vorgänge. Geparkt wird im Bezahlfenster über das „P“ neben dem Haken.')),
     h('p', { class: 'hint pad' }, 'Geparkte Vorgänge können nur abgerechnet werden. Eine Löschung muss mit Grund beantragt und in der Administration freigegeben werden.'));
   close = modal(el, { size: 'medium' });
 }
@@ -254,7 +254,7 @@ async function viewApprovals() {
     h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('admin') }, 'Fertig'), h('h2', null, 'Freigaben – geparkte Vorgänge'), h('span', { class: 'bar-r' }, list.length + ' offen')),
     h('div', { class: 'page-body narrow' },
       list.length ? h('div', { class: 'card' }, list.map((p) => h('div', { class: 'row parked' },
-        h('div', { class: 'grow' }, h('strong', null, fmt(p.total) + ' · ' + p.cart.items.map((i) => i.name).join(', ')),
+        h('div', { class: 'grow' }, h('strong', null, (p.name ? p.name + ' · ' : '') + fmt(p.total) + ' · ' + p.cart.items.map((i) => i.name).join(', ')),
           h('div', { class: 'muted small' }, dDate(p.ts) + ' ' + dTime(p.ts) + (p.staff ? ' · ' + p.staff : '')),
           p.delReq && h('div', { class: 'small reqline' }, 'Löschung beantragt' + (p.delReq.by ? ' von ' + p.delReq.by : '') + ': ' + p.delReq.reason)),
         p.delReq ? [h('button', { class: 'link danger-link', onclick: async () => {
