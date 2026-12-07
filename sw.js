@@ -2,7 +2,7 @@
    Speichert alle App-Dateien im Cache, damit die Kasse ohne Internet läuft.
    WICHTIG: Bei jeder Änderung an der App die VERSION erhöhen,
    sonst laden die iPads weiter die alte Fassung aus dem Cache. */
-const VERSION = 'fm-kasse-1.4.4';
+const VERSION = 'fm-kasse-1.4.5';
 const FILES = [
   './',
   './index.html',
