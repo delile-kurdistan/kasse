@@ -1,0 +1,444 @@
+/* Friseurmobil Kasse – Erweiterungen:
+   Profile mit PIN, Anwesenheit, Sterne, Mitarbeiter-Quittung, Parken, Dashboard,
+   Verschieben per Festhalten, Etikettendruck, Ruhebildschirm, Hermes-Hilfe, Systemhinweise. */
+'use strict';
+
+const WD = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag'];
+const MN = ['Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const mondayOf = (d) => { const x = startOfDay(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
+function kwOf(d) { const x = startOfDay(d); x.setDate(x.getDate() + 3 - ((x.getDay() + 6) % 7)); const w1 = new Date(x.getFullYear(), 0, 4); return 1 + Math.round(((x - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7); }
+const hm = (ms) => { const m = Math.round(ms / 60000); return Math.floor(m / 60) + ':' + pad2(m % 60); };
+const starsText = (n) => '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n);
+const saveParked = () => DB.setSetting('parked', S.parked);
+const saveShifts = () => DB.setSetting('shifts', S.shifts);
+
+/* ---------- PIN ---------- */
+async function pinHash(id, pin) {
+  const t = id + ':' + pin;
+  if (window.crypto && crypto.subtle) {
+    const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+    return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  }
+  let x = 5381; for (const c of t) x = ((x << 5) + x + c.charCodeAt(0)) | 0;
+  return 'x' + x;
+}
+function pinPad(title, sub) {
+  return new Promise((res) => {
+    let close, v = '';
+    const dots = h('div', { class: 'pin-dots' });
+    const upd = () => dots.replaceChildren(...(v.length ? [...v].map(() => h('i')) : [h('span', null, '4 bis 8 Ziffern')]));
+    const key = (k) => { if (k === 'back') v = v.slice(0, -1); else if (k === 'ok') { if (v.length >= 4) { close(); res(v); } return; } else if (v.length < 8) v += k; upd(); };
+    upd();
+    const el = h('div', { class: 'padbox' },
+      h('div', { class: 'dlg-head' }, h('button', { class: 'link', onclick: () => { close(); res(null); } }, 'Abbrechen'), h('span', null, title), h('span', { style: { width: '80px' } })),
+      sub && h('div', { class: 'pad-sub' }, sub), dots,
+      h('div', { class: 'numpad' }, ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'back', '0', 'ok'].map((k) => h('button', { class: 'key' + (k === 'ok' ? ' ok' : ''), onclick: () => key(k) }, k === 'back' ? icon('del') : k === 'ok' ? icon('check') : k))));
+    close = modal(el, { size: 'pad', onDismiss: () => res(null) });
+  });
+}
+async function setPinFlow(id, label) {
+  const a = await pinPad('Neue PIN', label); if (a == null) return null;
+  const b = await pinPad('PIN wiederholen', label); if (b == null) return null;
+  if (a !== b) { toast('Die PINs stimmen nicht überein.'); return null; }
+  return pinHash(id, a);
+}
+
+/* ---------- Anwesenheit ---------- */
+async function touchShift(p, login) {
+  const day = dISO(Date.now()), now = Date.now();
+  let sh = S.shifts.find((x) => x.staffId === p.id && x.day === day);
+  if (!sh) { sh = { staffId: p.id, name: p.name, day, in: now, out: null, last: now }; S.shifts.push(sh); }
+  else { sh.last = now; sh.name = p.name; if (login) sh.out = null; }
+  await saveShifts();
+  return sh;
+}
+const shiftMs = (sh) => Math.max(0, (sh.out || sh.last) - sh.in);
+async function afterSale() { const p = currentStaff(); if (p) await touchShift(p, false); }
+
+/* ---------- Sterne und Rangfolge (Umsatz der letzten 30 Tage, von Hand überschreibbar) ---------- */
+function staffScores(recs) {
+  const from = Date.now() - 30 * 864e5, m = {};
+  for (const r of recs) { if (r.ts < from || !r.staffId) continue; const o = m[r.staffId] || (m[r.staffId] = { rev: 0, count: 0 }); o.rev += r.total; if (r.type === 'sale') o.count++; }
+  const top = Math.max(0, ...Object.values(m).map((o) => o.rev));
+  const list = S.staff.map((p) => { const o = m[p.id] || { rev: 0, count: 0 }; const auto = top > 0 && o.rev > 0 ? Math.max(1, Math.round(5 * o.rev / top)) : 0; return { id: p.id, rev: o.rev, count: o.count, auto, stars: p.stars || auto }; }).sort((a, b) => b.rev - a.rev);
+  const out = {}; list.forEach((x, i) => { x.rank = i + 1; out[x.id] = x; });
+  return out;
+}
+
+/* ---------- Anmeldung ---------- */
+async function loginStaff(p, target) {
+  if (p.pin) {
+    const pin = await pinPad('PIN für ' + p.name); if (pin == null) return;
+    if (await pinHash(p.id, pin) !== p.pin) { toast('Falsche PIN'); return; }
+  }
+  S.user = p.id;
+  await touchShift(p, true);
+  if (target === 'profile') return go('profile');
+  S.cart = newCart(); S.group = 'root'; S.page = 0;
+  go('sale');
+}
+async function openAdmin() {
+  const ap = await DB.getSetting('adminPin', '');
+  if (ap && !S.adminOk) {
+    const pin = await pinPad('Admin-PIN'); if (pin == null) return;
+    if (await pinHash('admin', pin) !== ap) { toast('Falsche PIN'); return; }
+  }
+  S.adminOk = true; go('admin');
+}
+
+/* ---------- Systemhinweise ---------- */
+async function healthWarnings(recs) {
+  const w = [];
+  const st = await TSE.provider().status();
+  if (!st.ok) w.push('TSE nicht angebunden: Belege werden gespeichert, aber nicht signiert. Die Kasse ist so nicht für den Echtbetrieb mit Bargeld zugelassen (KassenSichV).');
+  const days = S.lastBackup ? Math.floor((Date.now() - S.lastBackup) / 864e5) : null;
+  if (days == null) w.push('Es wurde noch keine Sicherung erstellt (Administration › Sicherung).');
+  else if (days >= 3) w.push('Die letzte Sicherung ist ' + days + ' Tage alt. Bitte unter Administration › Sicherung eine neue erstellen.');
+  try {
+    if (navigator.storage) {
+      const per = navigator.storage.persisted ? await navigator.storage.persisted() : null;
+      if (per === false) w.push('Das Gerät hat den Speicher nicht dauerhaft zugesichert. Die App bitte nur über das Symbol auf dem Home-Bildschirm benutzen und regelmäßig sichern.');
+      const e = navigator.storage.estimate ? await navigator.storage.estimate() : null;
+      if (e && e.quota && e.usage / e.quota > 0.8) w.push('VORSICHT: Der Speicher ist zu ' + Math.round(100 * e.usage / e.quota) + ' % belegt. Bitte sofort eine Sicherung erstellen.');
+    }
+  } catch (e) { /* nicht verfügbar */ }
+  const bad = recs.filter((r) => r.lines.reduce((a, l) => a + l.gross, 0) !== r.total).length;
+  if (bad) w.push('VORSICHT: ' + bad + ' Beleg(e) mit abweichender Summe gefunden. Bitte eine Sicherung erstellen und die Belege prüfen.');
+  const seen = new Set(); let dup = 0; recs.forEach((r) => { if (seen.has(r.nr)) dup++; seen.add(r.nr); });
+  if (dup) w.push('VORSICHT: ' + dup + ' doppelte Belegnummer(n) gefunden.');
+  const old = S.parked.filter((p) => dISO(p.ts) !== dISO(Date.now())).length;
+  if (old) w.push(old + ' geparkte(r) Vorgang/Vorgänge von einem früheren Tag sind noch offen.');
+  const req = S.parked.filter((p) => p.delReq).length;
+  if (req) w.push(req + ' Löschanfrage(n) für geparkte Vorgänge warten auf Freigabe (Administration › Freigaben).');
+  if (S.saveError) w.push('VORSICHT: Beim Speichern ist ein Fehler aufgetreten: ' + S.saveError);
+  return w;
+}
+window.addEventListener('unhandledrejection', (e) => { const m = String((e.reason && e.reason.message) || e.reason || ''); if (/quota|storage|IndexedDB|transaction/i.test(m)) { S.saveError = m; info('Vorsicht: Speicherproblem', 'Beim Speichern ist ein Fehler aufgetreten:\n' + m + '\n\nBitte sofort unter Administration › Sicherung eine Sicherung erstellen.'); } });
+
+/* ---------- Hauptmenü mit Profilauswahl ---------- */
+viewHome = async function () {
+  S.adminOk = false;
+  const recs = await DB.all('receipts');
+  const sc = staffScores(recs), warns = await healthWarnings(recs);
+  const alarm = warns.some((x) => x.startsWith('VORSICHT'));
+  return h('div', { class: 'home' },
+    h('div', { class: 'home-main' },
+      S.company.logo ? h('img', { class: 'home-logo', src: S.company.logo, alt: '' }) : h('div', { class: 'wordmark' }, h('span', null, 'Friseurmobil'), h('b', null, 'Kasse')),
+      h('div', { class: 'home-meta' }, 'Version ' + APP_VERSION + ' · Kasse ' + S.register.kasseId),
+      S.staff.length ? [h('div', { class: 'who' }, 'Wer kassiert?'),
+        h('div', { class: 'profiles' }, S.staff.map((p) => h('div', { class: 'profile' },
+          h('button', { class: 'pbtn', onclick: () => loginStaff(p) }, avatarEl(p), h('span', { class: 'pname' }, p.name)),
+          h('div', { class: 'stars', title: 'Rang ' + sc[p.id].rank }, starsText(sc[p.id].stars)),
+          h('button', { class: 'link small', onclick: () => loginStaff(p, 'profile') }, 'Mein Profil'))))]
+        : h('button', { class: 'btn big', onclick: () => { S.user = null; S.group = 'root'; S.page = 0; go('sale'); } }, icon('play'), 'Verkauf starten'),
+      h('button', { class: 'btn outline', onclick: () => go('sales') }, icon('list'), 'Verkäufe vom ' + dShort(Date.now())),
+      warns.length ? h('button', { class: 'warnbtn' + (alarm ? ' alarm' : ''), onclick: () => info('Hinweise', warns.join('\n\n')) }, icon('warn'), warns.length + (warns.length === 1 ? ' Hinweis' : ' Hinweise')) : null),
+    tabbar('home'));
+};
+tabbar = function (active) {
+  return h('nav', { class: 'tabbar' },
+    h('button', { class: active === 'home' ? 'on' : '', onclick: () => go('home') }, icon('play'), 'Verkauf'),
+    h('button', { class: 'hermes', 'aria-label': 'Hermes-Hilfe', onclick: () => go('help') }, h('img', { src: 'img/hermes.jpg', alt: 'Hermes-Hilfe' })),
+    h('button', { class: active === 'admin' ? 'on' : '', onclick: openAdmin }, icon('lock'), 'Administration'));
+};
+
+/* ---------- Mein Profil ---------- */
+async function viewProfile() {
+  const p = currentStaff();
+  if (!p) { S.view = 'home'; return viewHome(); }
+  const recs = await DB.all('receipts'), sc = staffScores(recs)[p.id];
+  const sh = S.shifts.find((x) => x.staffId === p.id && x.day === dISO(Date.now()));
+  const mine = S.parked.filter((x) => x.staffId === p.id);
+  const kv = (a, b) => h('div', { class: 'row' }, h('span', { class: 'grow' }, a), h('span', { class: 'muted' }, b));
+  return h('div', { class: 'page' },
+    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => { S.user = null; go('home'); } }, 'Fertig'), h('h2', null, 'Mein Profil'), h('button', { class: 'link strong', onclick: () => { S.cart = newCart(); S.group = 'root'; S.page = 0; go('sale'); } }, 'Zum Verkauf')),
+    h('div', { class: 'page-body narrow' },
+      h('div', { class: 'card pad center' }, avatarEl(p, 'lg'), h('h2', { class: 'pname-big' }, p.name), h('div', { class: 'stars big' }, starsText(sc.stars)),
+        h('p', { class: 'muted' }, 'Rang ' + sc.rank + ' von ' + S.staff.length + ' · ' + sc.count + ' Verkäufe · ' + fmt(sc.rev) + ' in den letzten 30 Tagen'),
+        h('div', { class: 'btnrow' },
+          h('button', { class: 'link', onclick: async () => { const d = await pickImage(400); if (d) { p.img = d; await saveStaff(); render(); } } }, 'Profilbild ändern'),
+          h('button', { class: 'link', onclick: async () => { const hsh = await setPinFlow(p.id, p.name); if (hsh) { p.pin = hsh; await saveStaff(); toast('PIN gespeichert'); render(); } } }, p.pin ? 'PIN ändern' : 'PIN festlegen'))),
+      h('div', { class: 'card' },
+        fText('Name', p.name, async (v) => { if (v) { p.name = v; await saveStaff(); render(); } }, { caps: 'words' })),
+      h('div', { class: 'sect-title' }, 'ANWESENHEIT HEUTE'),
+      h('div', { class: 'card' }, kv('Gekommen', sh ? dTime(sh.in) : '–'), kv('Gegangen', sh && sh.out ? dTime(sh.out) : 'noch da'), kv('Anwesend', sh ? hm(shiftMs(sh)) + ' Std.' : '–')),
+      sh && !sh.out ? h('button', { class: 'btn outline block', onclick: async () => { sh.out = Date.now(); await saveShifts(); S.user = null; await go('home'); toast('Feierabend eingetragen – bis bald, ' + p.name); } }, 'Gehen (Feierabend eintragen)') : null,
+      h('div', { class: 'sect-title' }, 'MEINE QUITTUNG'),
+      h('div', { class: 'btnpair' },
+        h('button', { class: 'btn', onclick: async () => { const x = await staffStatement(p, 'woche', recs); fileReady(x.name, x.blob); } }, 'Wochenquittung'),
+        h('button', { class: 'btn', onclick: async () => { const x = await staffStatement(p, 'monat', recs); fileReady(x.name, x.blob); } }, 'Monatsquittung')),
+      hint('Die Quittung zeigt Anwesenheit, Stunden, Verkäufe und Umsatz als PDF. Über „Teilen“ lässt sie sich drucken oder versenden.'),
+      mine.length ? [h('div', { class: 'sect-title' }, 'MEINE GEPARKTEN VORGÄNGE'), h('div', { class: 'card' }, mine.map((x) => kv(dDate(x.ts) + ' ' + dTime(x.ts) + (x.delReq ? ' · Löschung beantragt' : ''), fmt(x.total))))] : null));
+}
+
+/* Wochen-/Monatsquittung eines Mitarbeiters als PDF */
+async function staffStatement(p, mode, recs) {
+  recs = (recs || await DB.all('receipts')).filter((r) => r.staffId === p.id);
+  const now = new Date(), C = PDF_C;
+  let a, b, title, period;
+  if (mode === 'woche') { a = mondayOf(now); b = addDays(a, 7); title = 'Wochenquittung'; period = 'KW ' + kwOf(now) + ' / ' + a.getFullYear() + '  ·  ' + dDate(+a) + ' bis ' + dDate(+addDays(b, -1)); }
+  else { a = new Date(now.getFullYear(), now.getMonth(), 1); b = new Date(now.getFullYear(), now.getMonth() + 1, 1); title = 'Monatsquittung'; period = MN[now.getMonth()] + ' ' + now.getFullYear(); }
+  const days = [];
+  for (let d = new Date(a); d < b; d = addDays(d, 1)) {
+    const key = dISO(+d), sh = S.shifts.find((x) => x.staffId === p.id && x.day === key), rs = recs.filter((r) => dISO(r.ts) === key);
+    days.push({ d: new Date(d), sh, ms: sh ? shiftMs(sh) : 0, count: rs.filter((r) => r.type === 'sale').length, rev: rs.reduce((x, r) => x + r.total, 0) });
+  }
+  const tot = days.reduce((t, x) => ({ days: t.days + (x.sh ? 1 : 0), ms: t.ms + x.ms, count: t.count + x.count, rev: t.rev + x.rev }), { days: 0, ms: 0, count: 0, rev: 0 });
+  const sc = staffScores(await DB.all('receipts'))[p.id] || { stars: 0, rank: 0 };
+  const d = PDF.create(), L = 40, R = 555;
+  d.rect(0, 0, 595.28, 104, C.dark); d.rect(0, 104, 595.28, 3, C.lime);
+  const logo = await loadPdfLogo();
+  if (logo) { const lw = Math.min(170, 62 * logo.w / logo.h); d.image(L, 21, lw, lw * logo.h / logo.w, logo.bytes, logo.w, logo.h); }
+  d.text(R, 46, title, { size: 22, bold: true, color: '#ffffff', align: 'right' });
+  d.text(R, 66, p.name, { size: 13, color: '#d6d6da', align: 'right' });
+  d.text(R, 83, period, { size: 9, color: '#9a9a9f', align: 'right' });
+  d.text(L, 125, [S.company.name, S.company.street, (S.company.zip + ' ' + S.company.city).trim()].filter(Boolean).join('  ·  '), { size: 8, color: C.mute });
+  const kp = [['ANWESENHEITSTAGE', String(tot.days)], ['STUNDEN', hm(tot.ms)], ['VERKÄUFE', String(tot.count)], ['UMSATZ', fmt(tot.rev)], ['BEWERTUNG', sc.stars + ' von 5 Sternen']];
+  const kw = (R - L - 32) / 5;
+  kp.forEach(([l, v], i) => { const x = L + i * (kw + 8); d.rect(x, 138, kw, 54, C.soft, 7); d.text(x + 10, 155, l, { size: 6.8, color: C.mute }); d.text(x + 10, 178, d.fit(v, 13, kw - 16, true), { size: 13, bold: true, color: C.ink }); });
+  let y = 214; const xs = [L + 6, 250, 320, 390, 460, R - 6];
+  d.rect(L, y, R - L, 18, C.soft, 4); ['Tag', 'Gekommen', 'Gegangen', 'Stunden', 'Verkäufe', 'Umsatz'].forEach((t, i) => d.text(xs[i], y + 12, t, { size: 7.5, color: C.mute, align: i ? 'right' : 'left' })); y += 18;
+  const rh = mode === 'woche' ? 20 : 15.5;
+  days.forEach((x) => {
+    const wd = (x.d.getDay() + 6) % 7, col = x.sh || x.count ? C.ink : '#b0b0b6';
+    [WD[wd].slice(0, 2) + ', ' + dDate(+x.d), x.sh ? dTime(x.sh.in) : '–', x.sh ? (x.sh.out ? dTime(x.sh.out) : dTime(x.sh.last) + '*') : '–', x.sh ? hm(x.ms) : '–', x.count ? String(x.count) : '–', x.rev ? fmt(x.rev) : '–']
+      .forEach((t, i) => d.text(xs[i], y + rh - 5, t, { size: 8.8, color: col, align: i ? 'right' : 'left' }));
+    y += rh; d.line(L, y, R, y, { color: C.rule, width: 0.5 });
+  });
+  ['Summe', '', '', hm(tot.ms), String(tot.count), fmt(tot.rev)].forEach((t, i) => d.text(xs[i], y + 13, t, { size: 9, bold: true, color: C.ink, align: i ? 'right' : 'left' }));
+  y += 28; d.text(L, y, '* kein Feierabend eingetragen: Ende = letzte Aktivität an der Kasse. Zeiten laut Anmeldung an der Kasse.', { size: 7, color: C.mute });
+  d.line(L, 775, L + 200, 775, { color: '#8e8e93', width: 0.6 }); d.text(L, 786, 'Mitarbeiter/in', { size: 7.5, color: C.mute });
+  d.line(R - 200, 775, R, 775, { color: '#8e8e93', width: 0.6 }); d.text(R - 200, 786, 'Geschäftsführung', { size: 7.5, color: C.mute });
+  d.line(L, 806, R, 806, { color: C.rule, width: 0.5 });
+  d.text(L, 819, 'erstellt am ' + dDate(Date.now()) + ', ' + dTime(Date.now()) + '  ·  Friseurmobil Kasse ' + APP_VERSION, { size: 7.5, color: C.mute });
+  return { name: title + '_' + p.name.replace(/\s+/g, '-') + '_' + dISO(+a) + '.pdf', blob: d.blob() };
+}
+
+/* ---------- Parken ---------- */
+async function parkTap() {
+  const c = S.cart;
+  if (!c.items.length) return showParked();
+  const p = currentStaff();
+  S.parked.push({ id: uid(), ts: Date.now(), staffId: S.user || '', staff: p ? p.name : '', cart: c, total: calcCart(c).total, delReq: null });
+  await saveParked();
+  S.cart = newCart(); S.group = 'root'; S.page = 0;
+  if (S.staff.length) { S.user = null; S.view = 'home'; }
+  await render();
+  toast('Vorgang geparkt – noch nicht abgerechnet');
+}
+function showParked() {
+  let close;
+  const rows = S.parked.slice().sort((a, b) => b.ts - a.ts).map((p) => {
+    const own = !S.staff.length || p.staffId === S.user;
+    return h('div', { class: 'row parked' },
+      h('div', { class: 'grow' }, h('strong', null, fmt(p.total) + ' · ' + p.cart.items.map((i) => i.name).join(', ')),
+        h('div', { class: 'muted small' }, dDate(p.ts) + ' ' + dTime(p.ts) + (p.staff ? ' · ' + p.staff : '') + (p.delReq ? ' · Löschung beantragt: ' + p.delReq.reason : ''))),
+      own ? [h('button', { class: 'link strong', onclick: async () => { close(); S.cart = p.cart; S.parked = S.parked.filter((x) => x !== p); await saveParked(); render(); } }, 'Fortsetzen'),
+        !p.delReq && h('button', { class: 'link danger-link', onclick: async () => {
+          const r = await promptText('Grund für die Löschung (Pflicht)', '', 'z. B. Kunde gegangen'); if (!r) return;
+          p.delReq = { reason: r, ts: Date.now(), by: (currentStaff() || {}).name || '' }; await saveParked(); close(); toast('Löschung beantragt – Freigabe in der Administration');
+        } }, 'Löschen beantragen')] : h('span', { class: 'muted small' }, 'anderes Profil'));
+  });
+  const el = h('div', { class: 'picker' },
+    h('div', { class: 'dlg-head' }, h('span', null, 'Geparkte Vorgänge'), h('button', { class: 'dlg-x', onclick: () => close() }, icon('x'))),
+    h('div', { class: 'picker-list' }, rows.length ? rows : h('p', { class: 'empty' }, 'Keine geparkten Vorgänge. Zum Parken zuerst Produkte wählen und dann auf „P“ tippen.')),
+    h('p', { class: 'hint pad' }, 'Geparkte Vorgänge können nur abgerechnet werden. Eine Löschung muss mit Grund beantragt und in der Administration freigegeben werden.'));
+  close = modal(el, { size: 'medium' });
+}
+async function viewApprovals() {
+  const list = S.parked.slice().sort((a, b) => b.ts - a.ts);
+  const log = await DB.getSetting('parkLog', []);
+  return h('div', { class: 'page' },
+    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('admin') }, 'Fertig'), h('h2', null, 'Freigaben – geparkte Vorgänge'), h('span', { class: 'bar-r' }, list.length + ' offen')),
+    h('div', { class: 'page-body narrow' },
+      list.length ? h('div', { class: 'card' }, list.map((p) => h('div', { class: 'row parked' },
+        h('div', { class: 'grow' }, h('strong', null, fmt(p.total) + ' · ' + p.cart.items.map((i) => i.name).join(', ')),
+          h('div', { class: 'muted small' }, dDate(p.ts) + ' ' + dTime(p.ts) + (p.staff ? ' · ' + p.staff : '')),
+          p.delReq && h('div', { class: 'small reqline' }, 'Löschung beantragt' + (p.delReq.by ? ' von ' + p.delReq.by : '') + ': ' + p.delReq.reason)),
+        p.delReq ? [h('button', { class: 'link danger-link', onclick: async () => {
+          if (!await confirmBox('Löschung freigeben?', 'Der geparkte Vorgang über ' + fmt(p.total) + ' wird endgültig entfernt. Die Freigabe wird protokolliert.', 'Freigeben und löschen', true)) return;
+          log.push({ ts: Date.now(), parkedTs: p.ts, staff: p.staff, total: p.total, items: p.cart.items.map((i) => i.name), reason: p.delReq.reason, by: p.delReq.by });
+          await DB.setSetting('parkLog', log); S.parked = S.parked.filter((x) => x !== p); await saveParked(); render();
+        } }, 'Freigeben'), h('button', { class: 'link', onclick: async () => { p.delReq = null; await saveParked(); render(); } }, 'Ablehnen')] : h('span', { class: 'muted small' }, 'wartet auf Abrechnung'))))
+        : h('p', { class: 'empty' }, 'Keine geparkten Vorgänge.'),
+      log.length ? [h('div', { class: 'sect-title' }, 'PROTOKOLL FREIGEGEBENER LÖSCHUNGEN'), h('div', { class: 'card' }, log.slice().reverse().slice(0, 50).map((x) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('span', null, fmt(x.total) + ' · ' + x.items.join(', ')), h('div', { class: 'muted small' }, 'freigegeben ' + dDate(x.ts) + ' ' + dTime(x.ts) + ' · ' + (x.staff || 'ohne Profil') + ' · Grund: ' + x.reason)))))] : null));
+}
+
+/* ---------- Administration (mit Dashboard und Freigaben) ---------- */
+viewAdmin = async function () {
+  const open = await DB.byIndex('receipts', 'closingId', 0);
+  const day = open.length ? Math.min(...open.map((r) => r.ts)) : Date.now();
+  const req = S.parked.filter((p) => p.delReq).length;
+  const T = (ic, cls, label, fn, badge) => h('button', { class: 'atile', onclick: fn }, h('span', { class: 'acirc ' + cls }, icon(ic), badge ? h('i', { class: 'abadge' }, String(badge)) : null), h('span', { class: 'albl ' + cls }, label));
+  return h('div', { class: 'admin' },
+    h('div', { class: 'agrid five' },
+      T('cal', 'c1', 'Dashboard\nKalender', () => { S.dash = S.dash || { mode: 'monat', ref: Date.now() }; go('dashboard'); }),
+      T('grid', 'c1', 'Produkte\nbearbeiten', () => go('products')),
+      T('pct', 'c2', 'Rabatte\nbearbeiten', () => go('discounts')),
+      T('keys', 'c3', 'Verkaufsansicht\nbearbeiten', () => { S.edGroup = 'root'; S.edPage = 0; S.moving = null; go('layout'); }),
+      T('cal', 'c4', dDate(day) + '\nTagesabschluss\ndurchführen', doClosing),
+      T('book', 'c5', 'Berichte', () => go('reports')),
+      T('lock', 'c5', 'Freigaben', () => go('approvals'), req || (S.parked.length ? S.parked.length : 0)),
+      T('drive', 'c6', 'Sicherung', () => go('backup')),
+      T('shield', 'c7', 'Finanzprüfung', () => go('audit')),
+      T('gear', 'c8', 'Einstellungen', () => go('settings'))),
+    tabbar('admin'));
+};
+
+/* ---------- Dashboard mit Kalender ---------- */
+function barsEl(rows) {
+  const top = Math.max(1, ...rows.map((r) => r.v)), best = rows.reduce((a, r, i) => (r.v > rows[a].v ? i : a), 0);
+  return h('div', { class: 'bars' }, rows.map((r, i) => h('div', { class: 'bar-col' + (r.on ? ' tap' : ''), onclick: r.on || null },
+    h('div', { class: 'bar-val' }, i === best && r.v > 0 ? fmt(r.v) : ''),
+    h('div', { class: 'bar-fill', style: { height: (r.v > 0 ? Math.max(3, Math.round(130 * r.v / top)) : 0) + 'px' } }),
+    h('div', { class: 'bar-lab' }, r.label))));
+}
+async function viewDashboard() {
+  const D = S.dash || (S.dash = { mode: 'monat', ref: Date.now() });
+  const ref = new Date(D.ref), mode = D.mode;
+  const recs = await DB.all('receipts');
+  let a, b, pa, title;
+  if (mode === 'tag') { a = startOfDay(ref); b = addDays(a, 1); pa = addDays(a, -1); title = WD[(a.getDay() + 6) % 7] + ', ' + dDate(+a); }
+  else if (mode === 'woche') { a = mondayOf(ref); b = addDays(a, 7); pa = addDays(a, -7); title = 'KW ' + kwOf(a) + ' · ' + dDate(+a) + ' bis ' + dDate(+addDays(b, -1)); }
+  else if (mode === 'monat') { a = new Date(ref.getFullYear(), ref.getMonth(), 1); b = new Date(ref.getFullYear(), ref.getMonth() + 1, 1); pa = new Date(ref.getFullYear(), ref.getMonth() - 1, 1); title = MN[a.getMonth()] + ' ' + a.getFullYear(); }
+  else { a = new Date(ref.getFullYear(), 0, 1); b = new Date(ref.getFullYear() + 1, 0, 1); pa = new Date(ref.getFullYear() - 1, 0, 1); title = String(a.getFullYear()); }
+  const step = (n) => { const x = new Date(ref); if (mode === 'tag') x.setDate(x.getDate() + n); else if (mode === 'woche') x.setDate(x.getDate() + 7 * n); else if (mode === 'monat') x.setMonth(x.getMonth() + n, 1); else x.setFullYear(x.getFullYear() + n); D.ref = +x; render(); };
+  const inR = (r, x, y) => r.ts >= +x && r.ts < +y;
+  const cur = recs.filter((r) => inR(r, a, b)), prev = recs.filter((r) => inR(r, pa, a));
+  const sum = (l) => l.reduce((t, r) => t + r.total, 0), cnt = (l) => l.filter((r) => r.type === 'sale').length;
+  const rev = sum(cur), prevRev = sum(prev), n = cnt(cur);
+  const shifts = S.shifts.filter((s) => s.day >= dISO(+a) && s.day < dISO(+b));
+  const delta = prevRev > 0 ? Math.round(100 * (rev - prevRev) / prevRev) : null;
+  const byDay = {}; recs.forEach((r) => { const k = dISO(r.ts); (byDay[k] || (byDay[k] = { rev: 0, n: 0 })); byDay[k].rev += r.total; if (r.type === 'sale') byDay[k].n++; });
+  const shByDay = {}; S.shifts.forEach((s) => { (shByDay[s.day] || (shByDay[s.day] = [])).push(s); });
+  const openDay = (d) => { D.mode = 'tag'; D.ref = +d; render(); };
+  const staffDot = (s) => { const p = S.staff.find((x) => x.id === s.staffId) || { name: s.name, color: COLORS[0] }; return avatarEl(p, 'dot'); };
+  const kpi = (l, v, sub) => h('div', { class: 'kpi' }, h('label', null, l), h('strong', null, v), sub && h('small', { class: sub.cls || '' }, sub.t));
+  const kpis = h('div', { class: 'kpis' },
+    kpi('Umsatz', fmt(rev), delta == null ? { t: 'kein Vorzeitraum' } : { t: (delta >= 0 ? '▲ +' : '▼ ') + delta + ' % zum Vorzeitraum', cls: delta >= 0 ? 'up' : 'down' }),
+    kpi('Verkäufe', String(n), { t: 'Vorzeitraum: ' + cnt(prev) }),
+    kpi('Ø Bon', n ? fmt(Math.round(rev / n)) : '–'),
+    kpi('Anwesenheit', hm(shifts.reduce((t, s) => t + shiftMs(s), 0)) + ' Std.', { t: new Set(shifts.map((s) => s.staffId)).size + ' Mitarbeiter · ' + shifts.length + ' Einsätze' }));
+  let body;
+  if (mode === 'monat') {
+    const first = mondayOf(a), cells = [h('div', { class: 'cal-h kw' }, 'KW')].concat(WD.map((w, i) => h('div', { class: 'cal-h' + (i === 5 ? ' sa' : i === 6 ? ' so' : '') }, w)));
+    for (let d = new Date(first); d < b; d = addDays(d, 7)) {
+      cells.push(h('div', { class: 'cal-kw', onclick: ((x) => () => { D.mode = 'woche'; D.ref = +x; render(); })(new Date(d)) }, String(kwOf(d))));
+      for (let i = 0; i < 7; i++) {
+        const x = addDays(d, i), k = dISO(+x), out = x.getMonth() !== a.getMonth(), info = byDay[k], sh = shByDay[k] || [];
+        cells.push(h('button', { class: 'cal-d' + (out ? ' out' : '') + (i === 5 ? ' sa' : i === 6 ? ' so' : '') + (k === dISO(Date.now()) ? ' today' : ''), onclick: () => openDay(x) },
+          h('b', null, String(x.getDate())), h('span', { class: 'cal-rev' }, info && info.rev ? fmt(info.rev) : ''), h('span', { class: 'cal-dots' }, sh.slice(0, 5).map(staffDot))));
+      }
+    }
+    body = [h('div', { class: 'cal' }, cells), h('div', { class: 'sect-title' }, 'UMSATZENTWICKLUNG IM MONAT'), h('div', { class: 'card pad' }, barsEl(Array.from({ length: Math.round((b - a) / 864e5) }, (_, i) => { const x = addDays(a, i); return { label: String(i + 1), v: (byDay[dISO(+x)] || { rev: 0 }).rev, on: () => openDay(x) }; })))];
+  } else if (mode === 'woche') {
+    body = [h('div', { class: 'week' }, WD.map((w, i) => { const x = addDays(a, i), k = dISO(+x), info = byDay[k] || { rev: 0, n: 0 }, sh = shByDay[k] || [];
+      return h('button', { class: 'wday' + (i === 5 ? ' sa' : i === 6 ? ' so' : ''), onclick: () => openDay(x) }, h('label', null, w.slice(0, 2) + ' ' + pad2(x.getDate()) + '.' + pad2(x.getMonth() + 1) + '.'), h('strong', null, fmt(info.rev)), h('small', null, info.n + ' Verkäufe'),
+        h('div', { class: 'wstaff' }, sh.length ? sh.map((s) => h('div', null, staffDot(s), h('span', null, dTime(s.in) + '–' + (s.out ? dTime(s.out) : dTime(s.last) + '*')))) : h('em', null, 'niemand'))); })),
+      h('div', { class: 'sect-title' }, 'UMSATZ NACH WOCHENTAG'), h('div', { class: 'card pad' }, barsEl(WD.map((w, i) => ({ label: w.slice(0, 2), v: (byDay[dISO(+addDays(a, i))] || { rev: 0 }).rev, on: () => openDay(addDays(a, i)) }))))];
+  } else if (mode === 'jahr') {
+    const months = MN.map((m, i) => { const x = new Date(a.getFullYear(), i, 1), y = new Date(a.getFullYear(), i + 1, 1); const l = recs.filter((r) => inR(r, x, y)); return { label: m.slice(0, 3), v: sum(l), n: cnt(l), on: () => { D.mode = 'monat'; D.ref = +x; render(); }, full: m }; });
+    body = [h('div', { class: 'card pad' }, barsEl(months)), h('div', { class: 'year' }, months.map((m) => h('button', { class: 'wday', onclick: m.on }, h('label', null, m.full), h('strong', null, fmt(m.v)), h('small', null, m.n + ' Verkäufe'))))];
+  } else {
+    const hours = []; let lo = 24, hi = 0; cur.forEach((r) => { const x = new Date(r.ts).getHours(); lo = Math.min(lo, x); hi = Math.max(hi, x); });
+    if (!cur.length) { lo = 9; hi = 18; } lo = Math.max(0, Math.min(lo, hi - 7)); hi = Math.min(23, Math.max(hi, lo + 7));
+    for (let x = lo; x <= hi; x++) hours.push({ label: pad2(x), v: 0 }); cur.forEach((r) => { hours[new Date(r.ts).getHours() - lo].v += r.total; });
+    const st = {}; cur.forEach((r) => { const k = r.staff || 'Ohne Profil'; (st[k] || (st[k] = { n: 0, rev: 0 })); st[k].rev += r.total; if (r.type === 'sale') st[k].n++; });
+    const tr = (c, cls) => h('div', { class: 'trow ' + (cls || '') }, c.map((t, i) => h('span', { class: i ? 'num' : 'grow' }, t)));
+    body = [h('div', { class: 'sect-title' }, 'UMSATZ NACH UHRZEIT'), h('div', { class: 'card pad' }, barsEl(hours)),
+      h('div', { class: 'sect-title' }, 'ANWESENHEIT'), h('div', { class: 'card' }, tr(['Mitarbeiter', 'Gekommen', 'Gegangen', 'Stunden', 'Umsatz'], 'th'),
+        shifts.length ? shifts.map((s) => tr([s.name, dTime(s.in), s.out ? dTime(s.out) : dTime(s.last) + '*', hm(shiftMs(s)), fmt((st[s.name] || { rev: 0 }).rev)])) : h('p', { class: 'empty' }, 'Keine Anmeldung an diesem Tag.')),
+      shifts.some((s) => !s.out) ? hint('* kein Feierabend eingetragen: Ende = letzte Aktivität an der Kasse.') : null,
+      h('div', { class: 'sect-title' }, 'BUCHUNGEN'), cur.length ? h('div', { class: 'card' }, cur.slice().sort((x, y) => x.id - y.id).map((r) => recRow(r, render))) : h('p', { class: 'empty' }, 'Keine Verkäufe an diesem Tag.')];
+  }
+  const seg = h('div', { class: 'seg small' }, [['tag', 'Tag'], ['woche', 'KW'], ['monat', 'Monat'], ['jahr', 'Jahr']].map(([v, l]) => h('button', { class: mode === v ? 'on' : '', onclick: () => { D.mode = v; render(); } }, l)));
+  return h('div', { class: 'page dash' },
+    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('admin') }, 'Fertig'), seg,
+      h('div', { class: 'dash-nav' }, h('button', { class: 'link big', 'aria-label': 'Zurück', onclick: () => step(-1) }, '‹'), h('h2', null, title), h('button', { class: 'link big', 'aria-label': 'Weiter', onclick: () => step(1) }, '›')),
+      h('button', { class: 'link', onclick: () => { D.ref = Date.now(); render(); } }, 'Heute')),
+    h('div', { class: 'page-body' }, kpis, body));
+}
+
+/* ---------- Hermes-Hilfe (vorbereitet) ---------- */
+function viewHelp() {
+  const topics = ['Paket annehmen', 'Paket an Kunden ausgeben', 'Retoure annehmen', 'Pakete scannen und einbuchen', 'Übergabe an den Fahrer', 'Störungen und Sonderfälle'];
+  return h('div', { class: 'page' },
+    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('home') }, 'Fertig'), h('h2', null, 'Hermes-Hilfe'), h('span')),
+    h('div', { class: 'page-body narrow' },
+      h('div', { class: 'card pad center' }, h('img', { class: 'help-logo', src: 'img/hermes.jpg', alt: '' }), h('p', null, 'Erklärvideos Schritt für Schritt'), h('p', { class: 'muted' }, 'Dieser Bereich ist vorbereitet. Die Videos werden später ergänzt.')),
+      h('div', { class: 'card' }, topics.map((t) => h('div', { class: 'row' }, icon('play'), h('span', { class: 'grow' }, t), h('span', { class: 'muted' }, 'Video folgt'))))));
+}
+
+/* ---------- Verkaufsansicht: Kachel festhalten und verschieben ---------- */
+function enableLayoutDrag(grid, page, isRoot) {
+  const max = isRoot ? SLOTS : SLOTS - 1;
+  const idxAt = (x, y) => { const g = $('.grid.edit'); const el = document.elementFromPoint(x, y); const t = el && el.closest('.tile'); return t && g && t.parentNode === g ? [...g.children].indexOf(t) : -1; };
+  grid.addEventListener('contextmenu', (e) => e.preventDefault());
+  grid.addEventListener('pointerdown', (e) => {
+    const t = e.target.closest('.tile'); if (!t) return;
+    const from = [...grid.children].indexOf(t);
+    if (from < 0 || from >= max || !page[from]) return;
+    const sx = e.clientX, sy = e.clientY;
+    let timer = 0;
+    const cancel = () => { clearTimeout(timer); document.removeEventListener('pointermove', pre); document.removeEventListener('pointerup', cancel); document.removeEventListener('pointercancel', cancel); };
+    const pre = (ev) => { if (Math.hypot(ev.clientX - sx, ev.clientY - sy) > 12) cancel(); };
+    document.addEventListener('pointermove', pre); document.addEventListener('pointerup', cancel); document.addEventListener('pointercancel', cancel);
+    timer = setTimeout(() => { cancel(); start(from, t, sx, sy); }, 380);
+  });
+  function start(from, t, x, y) {
+    const r = t.getBoundingClientRect(), ghost = t.cloneNode(true), orig = page.slice(0, max);
+    ghost.className = 'tile ghost';
+    Object.assign(ghost.style, { position: 'fixed', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', pointerEvents: 'none', zIndex: 80 });
+    document.body.append(ghost);
+    const ox = x - r.left, oy = y - r.top; let cur = from;
+    const mark = () => { const g = $('.grid.edit'); if (g && g.children[cur]) g.children[cur].classList.add('moving'); };
+    const preview = async (to) => { const p = orig.slice(); const it = p.splice(from, 1)[0]; p.splice(to, 0, it); for (let i = 0; i < max; i++) page[i] = p[i]; await render(); mark(); };
+    mark();
+    const move = (ev) => { ghost.style.left = (ev.clientX - ox) + 'px'; ghost.style.top = (ev.clientY - oy) + 'px'; const i = idxAt(ev.clientX, ev.clientY); if (i >= 0 && i < max && i !== cur) { cur = i; preview(i); } };
+    const up = async () => { document.removeEventListener('pointermove', move); document.removeEventListener('pointerup', up); document.removeEventListener('pointercancel', up); ghost.remove(); S.dragEnd = Date.now(); await saveLayout(); render(); };
+    document.addEventListener('pointermove', move); document.addEventListener('pointerup', up); document.addEventListener('pointercancel', up);
+  }
+}
+
+/* ---------- Etikett 100 x 50 mm ---------- */
+function printLabel(r) {
+  const c = S.company;
+  const el = h('div', { class: 'label' },
+    h('div', { class: 'lab-l' }, h('strong', null, c.name), h('div', null, c.street + ', ' + c.zip + ' ' + c.city), c.taxNo && h('div', null, 'St.-Nr. ' + c.taxNo),
+      h('div', { class: 'lab-items' }, r.lines.map((l) => h('div', { class: 'r-row' }, h('span', null, l.qty + ' x ' + l.name + (l.discount ? ' (-' + num(l.discount) + ')' : '')), h('span', null, num(l.gross + (l.saleShare || 0))))),
+        r.saleDisc && r.saleDisc.amount ? h('div', { class: 'r-row' }, h('span', null, r.saleDisc.name), h('span', null, '-' + num(r.saleDisc.amount))) : null)),
+    h('div', { class: 'lab-r' }, h('div', { class: 'lab-total' }, fmt(r.total)),
+      r.vatRows.map((v) => h('div', null, 'inkl. ' + String(v.rate).replace('.', ',') + ' % USt. ' + fmt(v.tax))),
+      h('div', null, r.payments.map((p) => p.method + ' ' + fmt(p.amount)).join(' · ')),
+      r.given != null && r.change ? h('div', null, 'Gegeben ' + fmt(r.given) + ' · Rückgeld ' + fmt(r.change)) : null,
+      h('div', null, 'Beleg ' + r.nr + ' · Kasse ' + r.kasse), h('div', null, dDate(r.ts) + ' ' + dTime(r.ts) + (r.staff ? ' · ' + r.staff : '')),
+      h('div', { class: 'lab-tse' }, r.tse && r.tse.signed ? 'TSE ' + r.tse.txNumber + '/' + r.tse.signatureCounter : 'TSE: nicht angebunden'), c.footer && h('div', null, c.footer.split('\n')[0])));
+  const st = h('style', { id: 'pagesize' }, '@page { size: 100mm 50mm; margin: 2mm; }');
+  document.head.append(st);
+  $('#print').replaceChildren(el);
+  window.print();
+  setTimeout(() => st.remove(), 1500);
+}
+
+/* ---------- Ruhebildschirm: nach 1 Minute ohne Bedienung läuft das Logo-Video ---------- */
+let idleTimer = 0;
+function showIdle() {
+  if ($('#idle')) return;
+  const v = h('video', { src: 'media/idle.mp4', autoplay: true, loop: true, muted: true, playsInline: true });
+  v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
+  const o = h('div', { id: 'idle' }, v, h('span', null, 'Zum Fortfahren tippen'));
+  o.addEventListener('pointerdown', (e) => {
+    e.stopPropagation(); o.remove(); armIdle();
+    if (S.view === 'sale' && !S.cart.items.length && S.staff.length) { S.user = null; go('home'); }
+  });
+  document.body.append(o);
+  const pr = v.play(); if (pr && pr.catch) pr.catch(() => {});
+}
+function armIdle() { clearTimeout(idleTimer); idleTimer = setTimeout(showIdle, 60000); }
+['pointerdown', 'keydown', 'touchstart'].forEach((ev) => document.addEventListener(ev, armIdle, { passive: true }));
+armIdle();
+
+window.EXTRA_VIEWS = { profile: viewProfile, dashboard: viewDashboard, help: viewHelp, approvals: viewApprovals };
+boot();

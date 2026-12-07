@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -76,7 +76,7 @@ const shortOf = (name) => (name || '?').replace(/[^A-Za-zÄÖÜäöü0-9]/g, '')
 
 /* ---------- Zustand ---------- */
 const S = {
-  staff: [], user: null,
+  staff: [], user: null, shifts: [], parked: [],
   products: [], discounts: [], company: {}, ops: {}, register: {}, tse: {}, layout: null, lastBackup: 0,
   view: 'home', cart: newCart(), group: 'root', page: 0,
   sel: {}, edGroup: 'root', edPage: 0, moving: null, repMode: 'tag', repSel: null, setTab: 'beleg'
@@ -105,6 +105,8 @@ async function loadState() {
   S.layout = await DB.getSetting('layout', null) || emptyLayout();
   S.lastBackup = await DB.getSetting('lastBackup', 0);
   S.staff = await DB.getSetting('staff', []);
+  S.shifts = await DB.getSetting('shifts', []);
+  S.parked = await DB.getSetting('parked', []);
   if (!S.staff.some((p) => p.id === S.user)) S.user = null;
   TSE.configure(S.tse);
 }
@@ -276,7 +278,7 @@ function printEl(el) {
 let renderToken = 0;
 async function render() {
   const my = ++renderToken;
-  const views = { home: viewHome, sale: viewSale, sales: viewSales, admin: viewAdmin, products: viewProducts, discounts: viewDiscounts, layout: viewLayout, reports: viewReports, backup: viewBackup, audit: viewAudit, settings: viewSettings };
+  const views = { home: viewHome, sale: viewSale, sales: viewSales, admin: viewAdmin, products: viewProducts, discounts: viewDiscounts, layout: viewLayout, reports: viewReports, backup: viewBackup, audit: viewAudit, settings: viewSettings, ...(window.EXTRA_VIEWS || {}) };
   let el;
   try { el = await views[S.view](); }
   catch (e) { console.error(e); el = h('div', { class: 'page' }, h('p', { class: 'empty' }, 'Fehler: ' + (e.message || e)), h('button', { class: 'btn', onclick: () => go('home') }, 'Zum Hauptmenü')); }
@@ -412,6 +414,7 @@ function viewSale() {
   if (cart.voucher) left.append(h('button', { class: 'chip', onclick: () => { cart.voucher = 0; render(); } }, 'Gutschein ' + fmt(cart.voucher)));
   cart.notes.forEach((n, idx) => left.append(h('button', { class: 'chip', onclick: () => { cart.notes.splice(idx, 1); render(); } }, 'Notiz: ' + n)));
   const bar = h('header', { class: 'cartbar' }, left, h('div', { class: 'total' }, fmt(c.total)),
+    h('button', { class: 'parkbtn', 'aria-label': cart.items.length ? 'Vorgang parken' : 'Geparkte Vorgänge', onclick: () => parkTap() }, 'P', S.parked.length ? h('i', null, String(S.parked.length)) : null),
     cart.items.length ? h('button', { class: 'paybtn', 'aria-label': 'Verkauf abschließen', onclick: checkout }, icon('check')) : h('span', { class: 'paybtn ghost' }));
   const g = S.layout.groups[S.group];
   const dim = saleDims();
@@ -473,7 +476,9 @@ function payDialog(due, methods) {
       vChange.textContent = given != null && given >= due ? fmt(given - due) : '';
     };
     const entry = makeEntry((s) => { given = parseAmount(s); upd(); });
-    const notes = [5, 10, 20, 50, 100, 200].map((n) => h('button', { class: 'bill b' + n, onclick: () => entry.set(String(n)) }, h('b', null, n), h('small', null, 'EURO')));
+    const notes = [5, 10, 20, 50, 100, 200].map((n) => [10, 20, 50, 100].includes(n)
+      ? h('button', { class: 'bill pic', 'aria-label': n + ' Euro', style: { backgroundImage: 'url(img/bill-' + n + '.jpg)' }, onclick: () => entry.set(String(n)) })
+      : h('button', { class: 'bill b' + n, onclick: () => entry.set(String(n)) }, h('b', null, n), h('small', null, 'EURO')));
     const seg = methods.length > 1 ? h('div', { class: 'seg pay-seg' }, methods.map((m) => h('button', { class: m === method ? 'on' : '', onclick: (e) => { method = m; [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); body.classList.toggle('card', m !== 'Bar'); } }, m))) : null;
     const ok = () => {
       if (method === 'Bar' && given != null && given < due) { toast('Der gegebene Betrag ist kleiner als die Summe.'); return; }
@@ -518,6 +523,7 @@ async function checkout() {
       given: cash ? pay.given : null, change: cash ? pay.given - due : null, tse: null
     };
     await saveReceipt(rec);
+    if (typeof afterSale === 'function') await afterSale(rec);
     S.cart = newCart(); S.group = 'root'; S.page = 0;
     if (S.staff.length) { S.user = null; S.view = 'home'; }
     await render();
@@ -601,6 +607,7 @@ function showReceipt(r, onChange) {
     h('div', { class: 'receipt-scroll' }, body),
     h('div', { class: 'dlg-foot' },
       h('button', { class: 'btn', onclick: () => printEl(body) }, 'Drucken'),
+      r.type !== 'test' && h('button', { class: 'btn', onclick: () => printLabel(r) }, 'Etikett 100 × 50 mm'),
       canStorno && h('button', { class: 'btn danger', onclick: async () => {
         if (!await confirmBox('Beleg ' + r.nr + ' stornieren?', 'Es wird ein Storno-Beleg über ' + fmt(-r.total) + ' erzeugt. Der ursprüngliche Beleg bleibt erhalten.', 'Stornieren', true)) return;
         const s = await stornoReceipt(r); close(); toast('Storno-Beleg ' + s.nr + ' gespeichert'); if (onChange) onChange();
@@ -787,6 +794,7 @@ function viewLayout() {
   const page = g.pages[S.edPage];
   const isRoot = gid === 'root';
   const tap = async (idx) => {
+    if (Date.now() - (S.dragEnd || 0) < 500) return;
     if (!isRoot && idx === SLOTS - 1) return toast('Dieser Platz ist für „Zurück“ reserviert.');
     if (S.moving) {
       const m = S.moving; S.moving = null;
@@ -830,6 +838,7 @@ function viewLayout() {
   const slots = page.slice();
   if (!isRoot) slots[SLOTS - 1] = { t: 'back' };
   const grid = h('div', { class: 'grid edit' }, slots.map((s, idx) => tileEl(s, () => tap(idx), S.moving && S.moving.gid === gid && S.moving.page === S.edPage && S.moving.idx === idx ? 'moving' : '')));
+  if (typeof enableLayoutDrag === 'function') enableLayoutDrag(grid, page, isRoot);
   const done = async () => {
     S.moving = null;
     if (!isRoot) { S.edGroup = 'root'; S.edPage = 0; return render(); }
@@ -838,7 +847,7 @@ function viewLayout() {
   };
   return h('div', { class: 'sale editing' },
     h('header', { class: 'editbar' }, h('button', { class: 'link', onclick: done }, isRoot ? 'Fertig' : '‹ Hauptseite'),
-      h('span', null, S.moving ? 'Zielplatz antippen …' : (isRoot ? 'Verkaufsansicht bearbeiten – Platz antippen' : 'Gruppe „' + g.name + '“')), h('span')),
+      h('span', null, S.moving ? 'Zielplatz antippen …' : (isRoot ? 'Antippen: belegen · Festhalten: verschieben' : 'Gruppe „' + g.name + '“')), h('span')),
     grid,
     h('div', { class: 'pagenav' },
       h('button', { disabled: S.edPage === 0, onclick: () => { S.edPage--; render(); } }, '‹ Vorherige Seite'),
@@ -879,7 +888,7 @@ async function doClosing() {
   if (!open.length) return info('Kein offener Tag', 'Seit dem letzten Tagesabschluss gibt es keine Verkäufe.');
   const day = Math.min(...open.map((r) => r.ts));
   const total = open.reduce((a, r) => a + r.total, 0);
-  const ok = await ask('Soll der Tag ' + dDate(day) + ' abgeschlossen werden?', open.length + ' Vorgänge · Summe ' + fmt(total), [{ label: 'Tag abschließen', value: true, cls: 'strong' }, { label: 'Abbrechen', value: false }]);
+  const ok = await ask('Soll der Tag ' + dDate(day) + ' abgeschlossen werden?', open.length + ' Vorgänge · Summe ' + fmt(total) + (S.parked.length ? '\n\nAchtung: ' + S.parked.length + ' geparkte Vorgänge sind noch offen und nicht im Abschluss enthalten.' : ''), [{ label: 'Tag abschließen', value: true, cls: 'strong' }, { label: 'Abbrechen', value: false }]);
   if (!ok) return;
   const closing = await DB.closeDay((n, recs) => recs.length ? { id: n, nr: n, ts: Date.now(), dateTs: Math.min(...recs.map((r) => r.ts)), kasse: S.register.kasseId, count: recs.length, total: recs.reduce((a, r) => a + r.total, 0) } : null);
   if (!closing) return info('Kein offener Tag', 'Es gab nichts abzuschließen.');
@@ -1214,19 +1223,26 @@ async function viewSettings() {
       h('div', { class: 'card' }, F('Firmenname', 'name'), F('Straße', 'street'), F('PLZ', 'zip', { inputMode: 'numeric' }), F('Ort', 'city'), F('Land', 'country'), F('Steuernummer', 'taxNo'), F('USt-IdNr.', 'vatId', { caps: 'characters' }), F('Kontaktdaten', 'contact', { caps: 'none' }), F('Kopfzeilen', 'header', { multiline: true }), F('Fußzeilen', 'footer', { multiline: true })),
       hint('Diese Angaben erscheinen auf jedem Beleg und auf dem Tagesabschluss. Steuernummer oder USt-IdNr. sind Pflichtangaben auf dem Beleg.'));
   } else if (S.setTab === 'staff') {
+    const adminPin = await DB.getSetting('adminPin', '');
     detail = h('div', null,
+      h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Admin-PIN für die Administration'), h('span', { class: 'muted' }, adminPin ? 'festgelegt' : 'nicht gesetzt'),
+        h('button', { class: 'link', onclick: async () => { const x = await setPinFlow('admin', 'Administration'); if (x) { await DB.setSetting('adminPin', x); toast('Admin-PIN gespeichert'); render(); } } }, adminPin ? 'Ändern' : 'Festlegen'),
+        adminPin && h('button', { class: 'link', onclick: async () => { await DB.setSetting('adminPin', ''); render(); } }, 'Entfernen'))),
+      hint('Mit Admin-PIN ist die Administration (Dashboard, Freigaben, Einstellungen) nur für dich zugänglich. PIN gut merken: Ohne sie kommt niemand mehr in die Administration.'),
       S.staff.map((p) => h('div', { class: 'card' },
         h('div', { class: 'row' }, avatarEl(p, 'sm'), h('div', { class: 'btnrow grow' },
           h('button', { class: 'link', onclick: async () => { const d = await pickImage(400); if (d) { p.img = d; await saveStaff(); render(); } } }, 'Foto wählen'),
           p.img && h('button', { class: 'link', onclick: async () => { p.img = ''; await saveStaff(); render(); } }, 'Foto entfernen'))),
         fText('Name', p.name, async (v) => { if (v) { p.name = v; await saveStaff(); render(); } }, { caps: 'words' }),
+        fSeg('Sterne', [{ v: 0, l: 'Auto' }].concat([1, 2, 3, 4, 5].map((n) => ({ v: n, l: String(n) }))), p.stars || 0, async (v) => { p.stars = v; await saveStaff(); render(); }),
+        h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'PIN'), h('span', { class: 'grow muted' }, p.pin ? 'festgelegt' : 'keine PIN'), p.pin && h('button', { class: 'link', onclick: async () => { p.pin = ''; await saveStaff(); toast('PIN entfernt'); render(); } }, 'PIN zurücksetzen')),
         h('div', { class: 'row' }, h('span', { class: 'lbl' }, 'Farbe'), h('div', { class: 'swatches' }, COLORS.map((c) => h('button', { class: 'sw' + (c === p.color ? ' on' : ''), style: { background: c }, 'aria-label': 'Farbe', onclick: async () => { p.color = c; await saveStaff(); render(); } })))),
         h('button', { class: 'row tap danger-text', onclick: async () => {
           if (!await confirmBox('Profil löschen?', '„' + p.name + '“ wird entfernt. Bereits gespeicherte Belege behalten den Namen.', 'Profil löschen', true)) return;
           S.staff = S.staff.filter((x) => x.id !== p.id); await saveStaff(); render();
         } }, 'Profil löschen'))),
       h('button', { class: 'btn block', onclick: async () => { S.staff.push({ id: uid(), name: 'Mitarbeiter ' + (S.staff.length + 1), color: COLORS[S.staff.length % COLORS.length], img: '' }); await saveStaff(); render(); } }, 'Mitarbeiterprofil anlegen'),
-      hint('Sind Profile angelegt, zeigt das Hauptmenü die Profilauswahl. Nach jedem abgeschlossenen Verkauf kehrt die Kasse dorthin zurück. Jeder Beleg merkt sich, wer kassiert hat; die Berichte zeigen den Umsatz je Mitarbeiter. Ohne Profile startet der Verkauf wie bisher über „Verkauf starten“.'));
+      hint('Sterne „Auto“ richten sich nach dem Umsatz der letzten 30 Tage im Vergleich zum besten Profil; mit 1 bis 5 legst du sie selbst fest. Sind Profile angelegt, zeigt das Hauptmenü die Profilauswahl. Nach jedem abgeschlossenen Verkauf kehrt die Kasse dorthin zurück. Jeder Beleg merkt sich, wer kassiert hat; die Berichte zeigen den Umsatz je Mitarbeiter. Ohne Profile startet der Verkauf wie bisher über „Verkauf starten“.'));
   } else if (S.setTab === 'kasse') {
     const st = await TSE.provider().status();
     const seq = await DB.getSetting('receiptSeq', 0), cseq = await DB.getSetting('closingSeq', 0);
@@ -1298,6 +1314,10 @@ async function boot() {
 }
 document.addEventListener('gesturestart', (e) => e.preventDefault());
 document.addEventListener('touchstart', () => {}, { passive: true }); // aktiviert :active-Rückmeldung auf dem iPad
+const resetViewport = () => { window.scrollTo(0, 0); document.documentElement.scrollTop = 0; document.body.scrollTop = 0; };
+document.addEventListener('focusout', () => setTimeout(() => { const a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) resetViewport(); }, 80));
+if (window.visualViewport) window.visualViewport.addEventListener('resize', () => { const a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) resetViewport(); });
+window.addEventListener('scroll', () => { const a = document.activeElement; if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) resetViewport(); }, { passive: true });
 let resizeTimer = 0;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => { if (S.view === 'sale' && !$('#modals').children.length) render(); }, 150); });
-boot();
+/* boot() wird am Ende von js/team.js aufgerufen, wenn alle Skripte geladen sind. */
