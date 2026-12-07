@@ -534,7 +534,7 @@ function themeSettingsEl() {
     h('div', { class: 'card pad' }, h('div', { class: 'th-pick' }, THEMES.map(([k, l, bg]) =>
       h('button', { class: 'th-opt' + (cur === k ? ' on' : ''), onclick: async () => { S.ops.theme = k; await DB.setSetting('ops', S.ops); render(); } }, h('i', { style: { background: bg } }), h('span', null, l))))),
     h('button', { class: 'btn block', onclick: () => go('home') }, 'Startseite ansehen'),
-    hint('Das Design gilt für die Startseite mit der Profilauswahl.  Verkauf, Bezahlfenster und Administration bleiben unverändert.'));
+    hint('Das gewählte Design gilt für die ganze Kasse: Startseite, Verkauf, Bezahlfenster und Administration. Belege und PDF-Berichte bleiben hell, damit sie gedruckt gut lesbar sind.'));
 }
 
 /* ---------- Übungsmodus ---------- */
