@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.1.1';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -1090,8 +1090,11 @@ async function boot() {
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
     try {
       const hadController = !!navigator.serviceWorker.controller;
-      await navigator.serviceWorker.register('sw.js');
-      navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) toast('Neue Version geladen', { label: 'Neu starten', fn: () => location.reload() }); });
+      // Neue Version: Seite einmal automatisch neu laden, damit nie alte und neue Dateien gemischt laufen.
+      navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !sessionStorage.getItem('fmReloaded')) { sessionStorage.setItem('fmReloaded', '1'); location.reload(); } });
+      const reg = await navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' });
+      reg.update().catch(() => {});
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
     } catch (e) { console.warn('Service Worker nicht registriert', e); }
   }
 }
