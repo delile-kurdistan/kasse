@@ -132,6 +132,7 @@ viewHome = async function () {
   const sc = staffScores(recs), warns = await healthWarnings(recs);
   const alarm = warns.some((x) => x.startsWith('VORSICHT'));
   return h('div', { class: 'home' },
+    homeTopEl(),
     h('div', { class: 'home-main' },
       S.company.logo ? h('img', { class: 'home-logo', src: S.company.logo, alt: '' }) : h('div', { class: 'wordmark' }, h('span', null, 'Friseurmobil'), h('b', null, 'Kasse')),
       S.staff.length ? [
@@ -512,6 +513,39 @@ async function idleSettingsEl() {
 }
 
 window.EXTRA_VIEWS = { profile: viewProfile, dashboard: viewDashboard, help: viewHelp, approvals: viewApprovals };
+
+/* ---------- Startseiten-Designs ---------- */
+const THEMES = [
+  ['hell', 'Hell (klassisch)', '#f2f2f7'],
+  ['schwarz', 'Schwarz', '#000'],
+  ['feuer', 'Feuer', 'radial-gradient(120px 70px at 50% 0%, rgba(255,92,10,.75), transparent 75%), #070505'],
+  ['glas', 'Glas', 'radial-gradient(90px 70px at 15% 20%, rgba(143,212,0,.6), transparent 70%), radial-gradient(90px 70px at 90% 30%, rgba(0,170,200,.55), transparent 70%), radial-gradient(110px 60px at 55% 110%, rgba(120,70,255,.5), transparent 70%), #05070c'],
+  ['gold', 'Gold', 'repeating-linear-gradient(115deg, rgba(212,175,95,.35) 0 1px, transparent 1px 12px), linear-gradient(180deg, #17130c, #000)']
+];
+function homeTopEl() {
+  const clock = h('div', { class: 'ht-clock' }), date = h('div', { class: 'ht-date' });
+  const WDL = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
+  const tick = () => {
+    if (clock.dataset.on && !clock.isConnected) { clearInterval(iv); return; }
+    clock.dataset.on = '1';
+    const n = new Date();
+    clock.textContent = pad2(n.getHours()) + ':' + pad2(n.getMinutes());
+    date.textContent = WDL[n.getDay()] + ', ' + n.getDate() + '. ' + MN[n.getMonth()] + ' ' + n.getFullYear();
+  };
+  const iv = setInterval(tick, 5000); tick();
+  const cl = typeof Cloud !== 'undefined' ? Cloud.state() : {};
+  const cloudTxt = DB.demo ? 'Übungsmodus' : cl.connected ? (cl.lastError ? 'Cloud-Sicherung gestört' : 'Cloud-Sicherung aktiv') : 'Cloud-Sicherung aus';
+  return h('div', { class: 'home-top' }, h('div', null, clock, date),
+    h('div', { class: 'ht-stat' }, h('div', null, h('b'), 'Kasse bereit'), h('div', null, cloudTxt)));
+}
+function themeSettingsEl() {
+  const cur = S.ops.theme || 'hell';
+  return h('div', null,
+    h('div', { class: 'card pad' }, h('div', { class: 'th-pick' }, THEMES.map(([k, l, bg]) =>
+      h('button', { class: 'th-opt' + (cur === k ? ' on' : ''), onclick: async () => { S.ops.theme = k; await DB.setSetting('ops', S.ops); render(); } }, h('i', { style: { background: bg } }), h('span', null, l))))),
+    h('button', { class: 'btn block', onclick: () => go('home') }, 'Startseite ansehen'),
+    hint('Das Design gilt für die Startseite mit der Profilauswahl. Die dunklen Designs zeigen zusätzlich Uhrzeit, Datum und den Stand der Cloud-Sicherung. Verkauf, Bezahlfenster und Administration bleiben unverändert.'));
+}
 
 /* ---------- Übungsmodus ---------- */
 async function adminPinOk() {

@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.6.1';
+const APP_VERSION = '1.7.0';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -284,7 +284,7 @@ async function render() {
   try { el = await views[S.view](); }
   catch (e) { console.error(e); el = h('div', { class: 'page' }, h('p', { class: 'empty' }, 'Fehler: ' + (e.message || e)), h('button', { class: 'btn', onclick: () => go('home') }, 'Zum Hauptmenü')); }
   if (my !== renderToken) return;
-  document.body.className = 'v-' + S.view;
+  document.body.className = 'v-' + S.view + ' th-' + ((S.ops && S.ops.theme) || 'hell');
   $('#app').replaceChildren(el);
   if (el.onMounted) el.onMounted();
 }
@@ -1236,11 +1236,12 @@ async function viewAudit() {
 
 /* ---------- Einstellungen ---------- */
 async function viewSettings() {
-  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['demo', 'Übungsmodus'], ['ueber', 'Über']];
+  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['design', 'Startseite'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['demo', 'Übungsmodus'], ['ueber', 'Über']];
   const saveCo = () => DB.setSetting('company', S.company);
   const saveOps = () => DB.setSetting('ops', S.ops);
   let detail, right = null;
   if (S.setTab === 'demo') detail = demoSettingsEl();
+  else if (S.setTab === 'design') detail = themeSettingsEl();
   else if (S.setTab === 'beleg') {
     const c = S.company;
     const F = (label, key, o) => fText(label, c[key], (v) => { c[key] = v; saveCo(); }, o);

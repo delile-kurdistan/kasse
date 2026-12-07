@@ -430,3 +430,73 @@ html.demo .dialog.pay { --p: min(0.0488vw, calc((100vh - 46px) * 0.000651)); mar
 .paygrid .pay-park:active { background: #ececef; }
 .paygrid .pay-park b { width: calc(var(--p) * 84); height: calc(var(--p) * 84); line-height: calc(var(--p) * 76); font-size: calc(var(--p) * 50); border-radius: calc(var(--p) * 16); border-width: calc(var(--p) * 4); opacity: .75; }
 .paygrid .key .ic { width: calc(var(--p) * 64); height: calc(var(--p) * 64); }
+
+/* Startseiten-Designs (Administration › Einstellungen › Startseite) */
+.home-top { display: none; }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .home-top { position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;padding:26px 34px;pointer-events:none }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .ht-clock { font-size:54px;font-weight:200;letter-spacing:-1px;line-height:1 }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .ht-date { font-size:15px;margin-top:6px;opacity:.7 }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .ht-stat { text-align:right;font-size:13px;opacity:.75;line-height:1.6 }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .ht-stat b { display:inline-block;width:8px;height:8px;border-radius:50%;background:#34c759;margin-right:7px;box-shadow:0 0 10px #34c759 }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .home { position:relative }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .home-main { gap:14px!important }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .stars { letter-spacing:3px }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) { background:#000;color:#f5f5f7 }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .home-logo { max-height:150px!important;margin-bottom:22px!important }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .pname { color:#f5f5f7 }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .tabbar { background:rgba(18,18,20,.9)!important;border-top:1px solid rgba(255,255,255,.08)!important }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .tabbar button { color:#8e8e93 }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .tab-ver { color:#5a5a60!important }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .warnbtn { color:#ffb340!important }
+body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .home-top { display: flex; }
+body.v-home.th-schwarz { background:#000 }
+body.v-home.th-schwarz .home-logo { filter:drop-shadow(0 0 34px rgba(255,90,20,.35)) }
+body.v-home.th-schwarz .avatar { box-shadow:0 0 0 3px #000,0 0 0 5px rgba(255,255,255,.22),0 18px 40px rgba(0,0,0,.6)!important;width:136px!important;height:136px!important;line-height:136px!important }
+body.v-home.th-schwarz .profiles { gap:56px!important;margin:10px 0 18px!important }
+body.v-home.th-schwarz .pname { font-size:20px;font-weight:600 }
+body.v-home.th-schwarz .link.small { color:#8fd400!important }
+body.v-home.th-schwarz .btn.outline { box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.28)!important;color:#f5f5f7!important;border-radius:26px!important;min-width:320px }
+body.v-home.th-schwarz .tabbar button.on { color:#8fd400!important }
+body.v-home.th-feuer { background:radial-gradient(900px 520px at 50% 8%,rgba(255,92,10,.42),rgba(190,20,10,.16) 45%,transparent 70%),radial-gradient(700px 400px at 50% 115%,rgba(255,170,40,.16),transparent 70%),#070505 }
+body.v-home.th-feuer .home-logo { filter:drop-shadow(0 10px 50px rgba(255,120,20,.6)) }
+body.v-home.th-feuer .profile { width:200px!important;padding:24px 14px 14px;border-radius:26px;background:linear-gradient(180deg,rgba(255,255,255,.10),rgba(255,255,255,.03));box-shadow:inset 0 0 0 1px rgba(255,190,90,.22),0 24px 50px rgba(0,0,0,.55) }
+body.v-home.th-feuer .profiles { gap:30px!important }
+body.v-home.th-feuer .avatar { box-shadow:0 0 0 3px #120806,0 0 0 6px #f5a623,0 0 38px rgba(255,140,30,.55)!important }
+body.v-home.th-feuer .pname { font-size:20px;font-weight:600 }
+body.v-home.th-feuer .stars { color:#ffc53d!important;text-shadow:0 0 12px rgba(255,190,60,.7) }
+body.v-home.th-feuer .link.small { color:#ffb65c!important }
+body.v-home.th-feuer .btn.outline { background:linear-gradient(90deg,#d4210f,#ff7a18 55%,#ffc53d)!important;box-shadow:0 12px 34px rgba(255,100,20,.4)!important;color:#fff!important;border-radius:28px!important;min-width:340px;min-height:56px }
+body.v-home.th-feuer .btn.outline .ic { color:#fff }
+body.v-home.th-feuer .tabbar button.on { color:#ffb340!important }
+body.v-home.th-feuer .ht-clock { color:#fff }
+body.v-home.th-glas { background:radial-gradient(520px 420px at 14% 18%,rgba(143,212,0,.34),transparent 70%),radial-gradient(560px 460px at 88% 30%,rgba(0,170,200,.30),transparent 70%),radial-gradient(640px 420px at 55% 105%,rgba(120,70,255,.28),transparent 70%),#05070c }
+body.v-home.th-glas .home-logo { filter:drop-shadow(0 12px 40px rgba(0,0,0,.6)) }
+body.v-home.th-glas .profile { width:210px!important;padding:26px 14px 14px;border-radius:30px;background:rgba(255,255,255,.09);-webkit-backdrop-filter:blur(26px);backdrop-filter:blur(26px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),inset 0 1px 0 rgba(255,255,255,.35),0 30px 60px rgba(0,0,0,.45) }
+body.v-home.th-glas .profiles { gap:30px!important }
+body.v-home.th-glas .avatar { box-shadow:0 0 0 4px rgba(255,255,255,.25),0 14px 34px rgba(0,0,0,.5)!important }
+body.v-home.th-glas .pname { font-size:20px;font-weight:600 }
+body.v-home.th-glas .link.small { color:#c6f25a!important }
+body.v-home.th-glas .btn.outline { background:rgba(255,255,255,.10)!important;-webkit-backdrop-filter:blur(20px);backdrop-filter:blur(20px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)!important;color:#fff!important;border-radius:28px!important;min-width:340px;min-height:56px }
+body.v-home.th-glas .tabbar { background:rgba(10,12,18,.55)!important;-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px) }
+body.v-home.th-glas .tabbar button.on { color:#c6f25a!important }
+body.v-home.th-gold { background:linear-gradient(180deg,#17130c 0%,#0a0907 55%,#000 100%) }
+body.v-home.th-gold .home::before { content:"";position:absolute;inset:0;background:repeating-linear-gradient(115deg,rgba(212,175,95,.045) 0 1px,transparent 1px 26px);pointer-events:none }
+body.v-home.th-gold .home::after { content:"";position:absolute;left:50%;top:214px;width:420px;height:1px;transform:translateX(-50%);background:linear-gradient(90deg,transparent,#d4af5f,transparent) }
+body.v-home.th-gold .home-logo { filter:drop-shadow(0 8px 30px rgba(212,175,95,.35)) }
+body.v-home.th-gold .profile { width:196px!important;padding:24px 14px 14px;border-radius:6px;background:linear-gradient(180deg,#1b1711,#100e0a);box-shadow:inset 0 0 0 1px rgba(212,175,95,.45),0 26px 50px rgba(0,0,0,.7) }
+body.v-home.th-gold .profiles { gap:28px!important;margin-top:26px!important }
+body.v-home.th-gold .avatar { box-shadow:0 0 0 2px #100e0a,0 0 0 4px #d4af5f!important;filter:saturate(.85) }
+body.v-home.th-gold .pname { font-size:19px;font-weight:500;letter-spacing:.14em;text-transform:uppercase;font-size:15px!important;color:#efe6d2 }
+body.v-home.th-gold .stars { color:#d4af5f!important }
+body.v-home.th-gold .link.small { color:#d4af5f!important;letter-spacing:.06em }
+body.v-home.th-gold .btn.outline { background:linear-gradient(180deg,#e6c77e,#b8923f)!important;box-shadow:0 10px 30px rgba(212,175,95,.25)!important;color:#17130c!important;border-radius:4px!important;min-width:340px;letter-spacing:.08em;text-transform:uppercase;font-size:14px }
+body.v-home.th-gold .tabbar button.on { color:#d4af5f!important }
+body.v-home.th-gold .ht-clock { color:#efe6d2;font-weight:100 }
+body.v-home.th-gold .ht-date, body.v-home.th-gold .ht-stat { color:#d4af5f;opacity:.9 }
+body.v-home.th-gold .warnbtn { color:#d4af5f!important }
+@media (max-height: 700px) { .home-top .ht-clock { font-size: 38px; } }
+.th-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.th-opt { display: flex; flex-direction: column; gap: 8px; align-items: stretch; font-size: 15px; font-weight: 500; }
+.th-opt i { display: block; height: 96px; border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+.th-opt.on i { outline: 3px solid var(--lime); outline-offset: 3px; }
+.th-opt.on { color: var(--lime-d); font-weight: 700; }
