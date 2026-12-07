@@ -432,12 +432,6 @@ html.demo .dialog.pay { --p: min(0.0488vw, calc((100vh - 46px) * 0.000651)); mar
 .paygrid .key .ic { width: calc(var(--p) * 64); height: calc(var(--p) * 64); }
 
 /* Startseiten-Designs (Administration › Einstellungen › Startseite) */
-.home-top { display: none; }
-body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .home-top { position:absolute;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;padding:26px 34px;pointer-events:none }
-body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .ht-clock { font-size:54px;font-weight:200;letter-spacing:-1px;line-height:1 }
-body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .ht-date { font-size:15px;margin-top:6px;opacity:.7 }
-body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .ht-stat { text-align:right;font-size:13px;opacity:.75;line-height:1.6 }
-body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .ht-stat b { display:inline-block;width:8px;height:8px;border-radius:50%;background:#34c759;margin-right:7px;box-shadow:0 0 10px #34c759 }
 body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .home { position:relative }
 body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .home-main { gap:14px!important }
 body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .stars { letter-spacing:3px }
@@ -448,7 +442,6 @@ body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .tabbar { background:
 body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .tabbar button { color:#8e8e93 }
 body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .tab-ver { color:#5a5a60!important }
 body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .warnbtn { color:#ffb340!important }
-body.v-home:is(.th-schwarz, .th-feuer, .th-glas, .th-gold) .home-top { display: flex; }
 body.v-home.th-schwarz { background:#000 }
 body.v-home.th-schwarz .home-logo { filter:drop-shadow(0 0 34px rgba(255,90,20,.35)) }
 body.v-home.th-schwarz .avatar { box-shadow:0 0 0 3px #000,0 0 0 5px rgba(255,255,255,.22),0 18px 40px rgba(0,0,0,.6)!important;width:136px!important;height:136px!important;line-height:136px!important }
@@ -468,7 +461,6 @@ body.v-home.th-feuer .link.small { color:#ffb65c!important }
 body.v-home.th-feuer .btn.outline { background:linear-gradient(90deg,#d4210f,#ff7a18 55%,#ffc53d)!important;box-shadow:0 12px 34px rgba(255,100,20,.4)!important;color:#fff!important;border-radius:28px!important;min-width:340px;min-height:56px }
 body.v-home.th-feuer .btn.outline .ic { color:#fff }
 body.v-home.th-feuer .tabbar button.on { color:#ffb340!important }
-body.v-home.th-feuer .ht-clock { color:#fff }
 body.v-home.th-glas { background:radial-gradient(520px 420px at 14% 18%,rgba(143,212,0,.34),transparent 70%),radial-gradient(560px 460px at 88% 30%,rgba(0,170,200,.30),transparent 70%),radial-gradient(640px 420px at 55% 105%,rgba(120,70,255,.28),transparent 70%),#05070c }
 body.v-home.th-glas .home-logo { filter:drop-shadow(0 12px 40px rgba(0,0,0,.6)) }
 body.v-home.th-glas .profile { width:210px!important;padding:26px 14px 14px;border-radius:30px;background:rgba(255,255,255,.09);-webkit-backdrop-filter:blur(26px);backdrop-filter:blur(26px);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18),inset 0 1px 0 rgba(255,255,255,.35),0 30px 60px rgba(0,0,0,.45) }
@@ -491,12 +483,18 @@ body.v-home.th-gold .stars { color:#d4af5f!important }
 body.v-home.th-gold .link.small { color:#d4af5f!important;letter-spacing:.06em }
 body.v-home.th-gold .btn.outline { background:linear-gradient(180deg,#e6c77e,#b8923f)!important;box-shadow:0 10px 30px rgba(212,175,95,.25)!important;color:#17130c!important;border-radius:4px!important;min-width:340px;letter-spacing:.08em;text-transform:uppercase;font-size:14px }
 body.v-home.th-gold .tabbar button.on { color:#d4af5f!important }
-body.v-home.th-gold .ht-clock { color:#efe6d2;font-weight:100 }
-body.v-home.th-gold .ht-date, body.v-home.th-gold .ht-stat { color:#d4af5f;opacity:.9 }
 body.v-home.th-gold .warnbtn { color:#d4af5f!important }
-@media (max-height: 700px) { .home-top .ht-clock { font-size: 38px; } }
 .th-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
 .th-opt { display: flex; flex-direction: column; gap: 8px; align-items: stretch; font-size: 15px; font-weight: 500; }
 .th-opt i { display: block; height: 96px; border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
 .th-opt.on i { outline: 3px solid var(--lime); outline-offset: 3px; }
 .th-opt.on { color: var(--lime-d); font-weight: 700; }
+
+/* 1.7.1: Version mittig unter dem Hermes-Symbol, Status unten links in der Fußleiste */
+.tabbar .hermes { align-items: flex-start; padding-top: 4px; }
+.tabbar .hermes img { width: 36px; height: 36px; border-radius: 9px; }
+.tab-ver { left: 0; right: 0; bottom: 9px; text-align: center; font-size: 10px; line-height: 12px; }
+.tab-stat { position: absolute; left: 16px; top: 0; bottom: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; font-size: 11px; line-height: 14px; color: #8e8e93; pointer-events: none; }
+.tab-stat b { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #34c759; margin-right: 6px; vertical-align: 1px; }
+.tab-stat.bad b { background: #ff3b30; } .tab-stat.bad span:last-child { color: #ff3b30; }
+@media (max-width: 700px) { .tab-stat { display: none; } }
