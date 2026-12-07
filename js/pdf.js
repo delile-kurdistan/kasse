@@ -44,6 +44,7 @@ const PDF = (() => {
       width: W, height: H,
       addPage() { cur = []; pages.push(cur); return doc; },
       pageCount() { return pages.length; },
+      page(i) { cur = pages[i]; return doc; },
       textWidth,
       text(x, y, s, o) {
         o = o || {};
