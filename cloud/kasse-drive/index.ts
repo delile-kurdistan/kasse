@@ -14,7 +14,8 @@ const SCOPE = "openid email https://www.googleapis.com/auth/drive.file";
 
 const cors = { "Access-Control-Allow-Origin": ORIGIN || "null", "Access-Control-Allow-Headers": "content-type", "Access-Control-Allow-Methods": "POST, OPTIONS", "Vary": "Origin" };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
-const page = (title: string, text: string) => new Response(`<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><body style="font:18px -apple-system,sans-serif;text-align:center;padding:60px 24px;color:#1c1c1e"><h2>${title}</h2><p>${text}</p></body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+// Supabase liefert HTML von Funktionen nur als Text aus, deshalb schlichte Textseiten.
+const page = (title: string, text: string) => new Response(title + "\n\n" + text, { headers: { "Content-Type": "text/plain; charset=utf-8" } });
 
 async function sha(s: string) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
