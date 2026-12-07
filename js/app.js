@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.7.2';
+const APP_VERSION = '1.8.0';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -284,7 +284,8 @@ async function render() {
   try { el = await views[S.view](); }
   catch (e) { console.error(e); el = h('div', { class: 'page' }, h('p', { class: 'empty' }, 'Fehler: ' + (e.message || e)), h('button', { class: 'btn', onclick: () => go('home') }, 'Zum Hauptmenü')); }
   if (my !== renderToken) return;
-  document.body.className = 'v-' + S.view + ' th-' + ((S.ops && S.ops.theme) || 'hell');
+  const th = (S.ops && S.ops.theme) || 'hell';
+  document.body.className = 'v-' + S.view + ' th-' + th + (th !== 'hell' ? ' skin' : '');
   $('#app').replaceChildren(el);
   if (el.onMounted) el.onMounted();
 }
