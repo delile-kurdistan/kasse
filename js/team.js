@@ -126,8 +126,7 @@ viewHome = async function () {
   return h('div', { class: 'home' },
     h('div', { class: 'home-main' },
       S.company.logo ? h('img', { class: 'home-logo', src: S.company.logo, alt: '' }) : h('div', { class: 'wordmark' }, h('span', null, 'Friseurmobil'), h('b', null, 'Kasse')),
-      h('div', { class: 'home-meta' }, 'Version ' + APP_VERSION + ' · Kasse ' + S.register.kasseId),
-      S.staff.length ? [h('div', { class: 'who' }, 'Wer kassiert?'),
+      S.staff.length ? [
         h('div', { class: 'profiles' }, S.staff.map((p) => h('div', { class: 'profile' },
           h('button', { class: 'pbtn', onclick: () => loginStaff(p) }, avatarEl(p), h('span', { class: 'pname' }, p.name)),
           h('div', { class: 'stars', title: 'Rang ' + sc[p.id].rank }, starsText(sc[p.id].stars)),
@@ -141,7 +140,8 @@ tabbar = function (active) {
   return h('nav', { class: 'tabbar' },
     h('button', { class: active === 'home' ? 'on' : '', onclick: () => go('home') }, icon('play'), 'Verkauf'),
     h('button', { class: 'hermes', 'aria-label': 'Hermes-Hilfe', onclick: () => go('help') }, h('img', { src: 'img/hermes.jpg', alt: 'Hermes-Hilfe' })),
-    h('button', { class: active === 'admin' ? 'on' : '', onclick: openAdmin }, icon('lock'), 'Administration'));
+    h('button', { class: active === 'admin' ? 'on' : '', onclick: openAdmin }, icon('lock'), 'Administration'),
+    h('span', { class: 'tab-ver' }, 'Version ' + APP_VERSION + ' · Kasse ' + S.register.kasseId));
 };
 
 /* ---------- Mein Profil ---------- */
