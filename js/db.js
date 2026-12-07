@@ -1,15 +1,18 @@
 /* Datenhaltung in IndexedDB – Friseurmobil Kasse */
 'use strict';
 const DB = (() => {
-  const NAME = 'friseurmobil-kasse';
+  const REAL = 'friseurmobil-kasse', TRAIN = 'friseurmobil-kasse-uebung';
+  /* Übungsmodus: eigene Datenbank, damit keine Übungsbuchung die echten Daten berührt. */
+  const demo = (() => { try { return localStorage.getItem('fmDemo') === '1'; } catch (e) { return false; } })();
+  const NAME = demo ? TRAIN : REAL;
   const VERSION = 1;
   const STORES = ['products', 'discounts', 'receipts', 'closings', 'settings'];
   let dbp = null;
 
-  function open() {
-    if (dbp) return dbp;
-    dbp = new Promise((res, rej) => {
-      const r = indexedDB.open(NAME, VERSION);
+  function open() { return dbp || (dbp = openDb(NAME)); }
+  function openDb(name) {
+    return new Promise((res, rej) => {
+      const r = indexedDB.open(name, VERSION);
       r.onupgradeneeded = () => {
         const d = r.result;
         if (!d.objectStoreNames.contains('products')) d.createObjectStore('products', { keyPath: 'id' });
@@ -26,7 +29,6 @@ const DB = (() => {
       r.onerror = () => rej(r.error);
       r.onblocked = () => rej(new Error('Datenbank ist blockiert'));
     });
-    return dbp;
   }
 
   function req(r) {
@@ -60,7 +62,8 @@ const DB = (() => {
       const n = ((g.result && g.result.value) || 0) + 1;
       st.put({ key: 'receiptSeq', value: n });
       rec.id = n;
-      rec.nr = new Date(rec.ts).getFullYear() + '-' + n;
+      rec.nr = (demo ? 'ÜB-' : '') + new Date(rec.ts).getFullYear() + '-' + n;
+      if (demo) rec.demo = true;
       tx.objectStore('receipts').put(rec);
     };
     await done(tx);
@@ -108,5 +111,28 @@ const DB = (() => {
     return done(tx);
   }
 
-  return { open, all, get, put, del, byIndex, getSetting, setSetting, addReceipt, closeDay, exportAll, replaceAll, STORES };
+  /* Übungsmodus starten: Produkte, Rabatte, Mitarbeiter und Einstellungen aus der echten Kasse
+     kopieren, Belege und Abschlüsse bleiben leer. Die echte Datenbank wird nur gelesen. */
+  const SKIP = ['cloud', 'receiptSeq', 'closingSeq', 'parked', 'parkLog', 'shifts', 'lastBackup', 'tse'];
+  async function demoStart() {
+    const real = demo ? await openDb(REAL) : await open();
+    const src = {};
+    for (const s of ['products', 'discounts', 'settings']) src[s] = await req(real.transaction(s).objectStore(s).getAll());
+    if (demo) real.close();
+    const d = demo ? await open() : await openDb(TRAIN);
+    const tx = d.transaction(STORES, 'readwrite');
+    for (const s of STORES) tx.objectStore(s).clear();
+    for (const s of ['products', 'discounts']) for (const row of src[s]) tx.objectStore(s).put(row);
+    for (const row of src.settings) if (!SKIP.includes(row.key)) tx.objectStore('settings').put(row);
+    await done(tx);
+    if (!demo) d.close();
+    localStorage.setItem('fmDemo', '1');
+  }
+  async function demoStop() {
+    localStorage.removeItem('fmDemo');
+    if (dbp) { try { (await dbp).close(); } catch (e) { /* egal */ } }
+    await new Promise((res) => { const r = indexedDB.deleteDatabase(TRAIN); r.onsuccess = r.onerror = r.onblocked = () => res(); });
+  }
+
+  return { demo, demoStart, demoStop, open, all, get, put, del, byIndex, getSetting, setSetting, addReceipt, closeDay, exportAll, replaceAll, STORES };
 })();
