@@ -404,3 +404,29 @@ html.demo #app, html.demo body.v-sale #app { top: calc(30px + var(--sat)); paddi
 html.demo #toasts { top: calc(44px + var(--sat)); }
 .r-demo { text-align: center; font-weight: 700; letter-spacing: .04em; }
 @media print { #demobar { display: none !important; } }
+
+/* Bezahlfenster in den Proportionen der gewohnten Kasse (Vorlage 2048 x 1536, Fenster 1760 x 1376) */
+.dialog.pay { --p: min(0.0488vw, 0.0651vh); width: calc(var(--p) * 1760); max-width: none; height: calc(var(--p) * 1376); max-height: none; border-radius: calc(var(--p) * 24); flex: none; }
+html.demo .dialog.pay { --p: min(0.0488vw, calc((100vh - 46px) * 0.000651)); margin-top: 30px; }
+.paybox { height: 100%; overflow: hidden; }
+.paybox .dlg-head { flex: none; min-height: 0; height: calc(var(--p) * 112); padding: 0; font-size: calc(var(--p) * 34); font-weight: 600; }
+.paybox .dlg-x { right: calc(var(--p) * 30); width: calc(var(--p) * 88); height: calc(var(--p) * 88); }
+.paybox .pay-seg { position: absolute; left: calc(var(--p) * 30); margin: 0; }
+.pay-sum { flex: none; height: calc(var(--p) * 321); padding: calc(var(--p) * 60) 0 0; grid-template-columns: 577fr 607fr 576fr; }
+.pay-val { font-size: calc(var(--p) * 56); min-height: 0; height: calc(var(--p) * 120); line-height: calc(var(--p) * 120); }
+.pay-val.sum { font-size: calc(var(--p) * 68); font-weight: 600; }
+.pay-val.box { margin: 0 auto; width: calc(var(--p) * 400); border-radius: calc(var(--p) * 16); }
+.pay-sum label { font-size: calc(var(--p) * 34); margin-top: calc(var(--p) * 26); }
+.paygrid { flex: 1; min-height: 0; padding: 0; gap: calc(var(--p) * 16); grid-template-columns: 863fr 881fr; grid-template-rows: repeat(4, 1fr); }
+.paygrid .numpad { grid-column: 1; grid-row: 1 / span 4; gap: calc(var(--p) * 16); }
+.paygrid .bills { grid-column: 2; grid-row: 1 / span 3; gap: calc(var(--p) * 16); grid-template-rows: repeat(3, 1fr); }
+.paygrid .pay-actions { grid-column: 2; grid-row: 4; display: grid; grid-template-columns: 1fr 1fr; gap: calc(var(--p) * 16); }
+.paygrid .key { min-height: 0; font-size: calc(var(--p) * 56); border-radius: calc(var(--p) * 12); background: #f2f2f3; }
+.paygrid .bill { min-height: 0; padding: 0; border-radius: calc(var(--p) * 12); display: block; }
+.paygrid .bill svg { width: 100%; height: 100%; display: block; }
+.paygrid .pay-ok { min-height: 0; border-radius: calc(var(--p) * 12); background: #b0d136; }
+.paygrid .pay-ok .ic { width: calc(var(--p) * 110); height: calc(var(--p) * 110); }
+.paygrid .pay-park { flex: none; min-height: 0; background: transparent; border-radius: calc(var(--p) * 12); }
+.paygrid .pay-park:active { background: #ececef; }
+.paygrid .pay-park b { width: calc(var(--p) * 84); height: calc(var(--p) * 84); line-height: calc(var(--p) * 76); font-size: calc(var(--p) * 50); border-radius: calc(var(--p) * 16); border-width: calc(var(--p) * 4); opacity: .75; }
+.paygrid .key .ic { width: calc(var(--p) * 64); height: calc(var(--p) * 64); }

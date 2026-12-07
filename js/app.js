@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.6.0';
+const APP_VERSION = '1.6.1';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -468,18 +468,32 @@ async function saleTap(slot) {
 }
 
 /* Bezahlen */
+const euroLead = (c) => '€ ' + fmt(c).replace(/\s*€/, '');
+/* Eigene Geldschein-Symbole (gezeichnet, keine Abbildung echter Banknoten) */
+const BILL_COL = { 5: ['#e3e7e5', '#a9b5b2', '#3d4a47'], 10: ['#f4dcdd', '#d98893', '#7d2434'], 20: ['#dde4f6', '#8ea6dc', '#27418c'], 50: ['#f9e2cc', '#eda25f', '#86450c'], 100: ['#dcefd0', '#8fca6b', '#2c6714'], 200: ['#fcf3c4', '#ecc341', '#735400'] };
+function billSvg(n) {
+  const [base, band, ink] = BILL_COL[n];
+  const star = (cx, cy, r) => { let d = ''; for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * 0.42 : r; d += (i ? 'L' : 'M') + (cx + q * Math.cos(a)).toFixed(1) + ' ' + (cy + q * Math.sin(a)).toFixed(1); } return d + 'Z'; };
+  let stars = ''; for (let i = 0; i < 12; i++) { const a = i * Math.PI / 6; stars += star(132 + 60 * Math.sin(a), 104 - 60 * Math.cos(a), 11); }
+  return '<svg viewBox="0 0 432 224" preserveAspectRatio="none" aria-hidden="true"><rect width="432" height="224" fill="' + base + '"/>'
+    + '<path d="M250 0C226 60 282 150 240 224H432V0Z" fill="' + band + '"/>'
+    + '<path d="M250 0C226 60 282 150 240 224" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="5"/>'
+    + '<path d="' + stars + '" fill="#f3c21b" stroke="#c99700" stroke-width="1"/>'
+    + '<rect x="9" y="9" width="414" height="206" rx="10" fill="none" stroke="' + ink + '" stroke-opacity=".28" stroke-width="3"/>'
+    + '<text x="408" y="96" text-anchor="end" font-family="-apple-system,Helvetica Neue,Arial,sans-serif" font-size="' + (n > 99 ? 74 : 88) + '" font-weight="800" fill="' + ink + '">' + n + '</text>'
+    + '<text x="26" y="198" font-family="-apple-system,Helvetica Neue,Arial,sans-serif" font-size="30" font-weight="800" letter-spacing="2" fill="' + ink + '">EURO</text>'
+    + '<text x="404" y="198" text-anchor="end" font-family="-apple-system,Helvetica Neue,Arial,sans-serif" font-size="46" font-weight="700" fill="' + ink + '" fill-opacity=".7">€</text></svg>';
+}
 function payDialog(due, methods) {
   return new Promise((res) => {
     let close, method = methods[0], given = null;
     const vGiven = h('div', { class: 'pay-val box' }, ''), vChange = h('div', { class: 'pay-val' }, '');
     const upd = () => {
       vGiven.textContent = given == null ? '' : '€ ' + entry.get();
-      vChange.textContent = given != null && given >= due ? fmt(given - due) : '';
+      vChange.textContent = given != null && given >= due ? euroLead(given - due) : '';
     };
     const entry = makeEntry((s) => { given = parseAmount(s); upd(); });
-    const notes = [5, 10, 20, 50, 100, 200].map((n) => [10, 20, 50, 100].includes(n)
-      ? h('button', { class: 'bill pic', 'aria-label': n + ' Euro', style: { backgroundImage: 'url(img/bill-' + n + '.jpg)' }, onclick: () => entry.set(String(n)) })
-      : h('button', { class: 'bill b' + n, onclick: () => entry.set(String(n)) }, h('b', null, n), h('small', null, 'EURO')));
+    const notes = [5, 10, 20, 50, 100, 200].map((n) => h('button', { class: 'bill', 'aria-label': n + ' Euro', innerHTML: billSvg(n), onclick: () => entry.set(String(n)) }));
     const seg = methods.length > 1 ? h('div', { class: 'seg pay-seg' }, methods.map((m) => h('button', { class: m === method ? 'on' : '', onclick: (e) => { method = m; [...e.target.parentNode.children].forEach((b) => b.classList.toggle('on', b === e.target)); body.classList.toggle('card', m !== 'Bar'); } }, m))) : null;
     const ok = () => {
       if (method === 'Bar' && given != null && given < due) { toast('Der gegebene Betrag ist kleiner als die Summe.'); return; }
@@ -493,10 +507,9 @@ function payDialog(due, methods) {
     const body = h('div', { class: 'paygrid' }, entry.pad, h('div', { class: 'bills' }, notes),
       h('div', { class: 'pay-actions' }, h('button', { class: 'pay-park', 'aria-label': 'Vorgang parken', onclick: park }, h('b', null, 'P')), h('button', { class: 'pay-ok', 'aria-label': 'Bestätigen', onclick: ok }, icon('check'))));
     const el = h('div', { class: 'paybox' },
-      h('div', { class: 'dlg-head' }, h('span', null, 'Gegebenen Betrag eingeben'), h('button', { class: 'dlg-x', 'aria-label': 'Schließen', onclick: () => { close(); res(null); } }, icon('x'))),
-      seg,
+      h('div', { class: 'dlg-head' }, seg, h('span', null, 'Gegebenen Betrag eingeben'), h('button', { class: 'dlg-x', 'aria-label': 'Schließen', onclick: () => { close(); res(null); } }, icon('x'))),
       h('div', { class: 'pay-sum' },
-        h('div', null, h('div', { class: 'pay-val' }, fmt(due)), h('label', null, 'Summe')),
+        h('div', null, h('div', { class: 'pay-val sum' }, euroLead(due)), h('label', null, 'Summe')),
         h('div', null, vGiven, h('label', null, 'Gegeben')),
         h('div', null, vChange, h('label', null, 'Rückgeld'))),
       body);
