@@ -2,7 +2,7 @@
    Speichert alle App-Dateien im Cache, damit die Kasse ohne Internet läuft.
    WICHTIG: Bei jeder Änderung an der App die VERSION erhöhen,
    sonst laden die iPads weiter die alte Fassung aus dem Cache. */
-const VERSION = 'fm-kasse-1.3.0';
+const VERSION = 'fm-kasse-1.4.0';
 const FILES = [
   './',
   './index.html',
@@ -12,6 +12,7 @@ const FILES = [
   './js/pdf.js',
   './js/tse.js',
   './js/app.js',
+  './js/team.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
@@ -29,7 +30,13 @@ const FILES = [
   './img/mobil.jpg',
   './img/capri.jpg',
   './img/logo.png',
-  './img/logo-pdf.jpg'
+  './img/logo-pdf.jpg',
+  './img/hermes.jpg',
+  './img/bill-10.jpg',
+  './img/bill-20.jpg',
+  './img/bill-50.jpg',
+  './img/bill-100.jpg',
+  './media/idle.mp4'
 ];
 
 self.addEventListener('install', (e) => {
@@ -48,6 +55,20 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
+  /* Videos fragt Safari stückweise an (Range). Aus dem Cache wird das passende Stück geliefert. */
+  const range = req.headers.get('range');
+  if (range) {
+    e.respondWith(caches.match(req.url, { ignoreSearch: true }).then(async (hit) => {
+      if (!hit) return fetch(req);
+      const buf = await hit.arrayBuffer();
+      const m = /bytes=(\d*)-(\d*)/.exec(range) || [];
+      let start = m[1] ? parseInt(m[1], 10) : 0, end = m[2] ? parseInt(m[2], 10) : buf.byteLength - 1;
+      if (!m[1] && m[2]) { start = buf.byteLength - parseInt(m[2], 10); end = buf.byteLength - 1; }
+      end = Math.min(end, buf.byteLength - 1);
+      return new Response(buf.slice(start, end + 1), { status: 206, statusText: 'Partial Content', headers: { 'Content-Type': hit.headers.get('Content-Type') || 'video/mp4', 'Content-Range': 'bytes ' + start + '-' + end + '/' + buf.byteLength, 'Content-Length': String(end - start + 1), 'Accept-Ranges': 'bytes' } });
+    }));
+    return;
+  }
   e.respondWith(
     caches.match(req, { ignoreSearch: true }).then((hit) => {
       if (hit) return hit;
