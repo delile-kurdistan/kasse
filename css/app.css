@@ -604,3 +604,5 @@ body.skin, body.skin.v-sale, body.skin.v-layout { background: var(--page); color
 .skin .cal-kw { color: var(--muted); }
 .skin .wday.sa label { color: #7da2ff; } .skin .wday.so label { color: #ff7b7b; }
 .skin.th-schwarz .sale.fx .cartbar { background: #17171a !important; } .skin.th-gold .sale.fx .cartbar { background: linear-gradient(180deg,#1f1a12,#14110c) !important; }
+
+.home-logo, .home .wordmark { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }

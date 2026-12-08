@@ -133,7 +133,7 @@ viewHome = async function () {
   const alarm = warns.some((x) => x.startsWith('VORSICHT'));
   return h('div', { class: 'home' },
     h('div', { class: 'home-main' },
-      S.company.logo ? h('img', { class: 'home-logo', src: S.company.logo, alt: '' }) : h('div', { class: 'wordmark' }, h('span', null, 'Friseurmobil'), h('b', null, 'Kasse')),
+      holdForAdmin(S.company.logo ? h('img', { class: 'home-logo', src: S.company.logo, alt: '', draggable: false }) : h('div', { class: 'wordmark' }, h('span', null, 'Friseurmobil'), h('b', null, 'Kasse'))),
       S.staff.length ? [
         h('div', { class: 'profiles' }, S.staff.map((p) => h('div', { class: 'profile' },
           h('button', { class: 'pbtn', onclick: () => loginStaff(p) }, avatarEl(p), h('span', { class: 'pname' }, p.name)),
@@ -142,8 +142,17 @@ viewHome = async function () {
         : h('button', { class: 'btn big', onclick: () => { S.user = null; S.group = 'root'; S.page = 0; go('sale'); } }, icon('play'), 'Verkauf starten'),
       h('button', { class: 'btn outline', onclick: () => go('sales') }, icon('list'), 'Verkäufe vom ' + dShort(Date.now())),
       warns.length ? h('button', { class: 'warnbtn' + (alarm ? ' alarm' : ''), onclick: () => info('Hinweise', warns.join('\n\n')) }, icon('warn'), warns.length + (warns.length === 1 ? ' Hinweis' : ' Hinweise')) : null),
-    tabbar('home'));
+    S.ops.hideFoot ? null : tabbar('home'));
 };
+/* Logo zwei Sekunden festhalten öffnet die Administration (nötig, wenn die Fußleiste ausgeblendet ist) */
+function holdForAdmin(el) {
+  let t = 0;
+  const stop = () => { clearTimeout(t); t = 0; };
+  el.addEventListener('pointerdown', () => { stop(); t = setTimeout(() => { t = 0; openAdmin(); }, 2000); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((e) => el.addEventListener(e, stop));
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+  return el;
+}
 tabbar = function (active) {
   return h('nav', { class: 'tabbar' },
     h('button', { class: active === 'home' ? 'on' : '', onclick: () => go('home') }, icon('play'), 'Verkauf'),
