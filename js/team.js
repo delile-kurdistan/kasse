@@ -537,6 +537,16 @@ function themeSettingsEl() {
     hint('Das gewählte Design gilt für die ganze Kasse: Startseite, Verkauf, Bezahlfenster und Administration. Belege und PDF-Berichte bleiben hell, damit sie gedruckt gut lesbar sind.'));
 }
 
+/* ---------- Vollbild (Versuch) ---------- */
+document.addEventListener('pointerup', () => {
+  try {
+    const on = S.ops && S.ops.fullscreen, el = document.documentElement;
+    const cur = document.fullscreenElement || document.webkitFullscreenElement;
+    if (on && !cur) { const f = el.requestFullscreen || el.webkitRequestFullscreen; if (f) { const r = f.call(el); if (r && r.catch) r.catch(() => {}); } }
+    else if (!on && cur) { const x = document.exitFullscreen || document.webkitExitFullscreen; if (x) { const r = x.call(document); if (r && r.catch) r.catch(() => {}); } }
+  } catch (e) { /* nicht unterstützt */ }
+}, true);
+
 /* ---------- Übungsmodus ---------- */
 async function adminPinOk() {
   const ap = await DB.getSetting('adminPin', '');

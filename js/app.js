@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.8.1';
+const APP_VERSION = '1.8.2';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -1304,6 +1304,7 @@ async function viewSettings() {
       hint('Bei mehreren aktivierten Zahlungsarten erscheint beim Verkaufsabschluss eine Auswahl. Kartenzahlungen werden nur als Zahlungsart vermerkt; es ist kein Kartenterminal angebunden.'),
       T('Rückgeldberechnung', 'change', 'Nach Abschließen eines Verkaufs wird der erhaltene Betrag eingegeben und das Rückgeld berechnet.'),
       T('Sofortverkauf', 'instant', 'Beim Auswählen eines Produkts wird der Verkauf sofort als Barverkauf abgeschlossen.'),
+      T('Vollbild (Versuch)', 'fullscreen', 'Blendet beim nächsten Tippen die Leiste des iPads mit Uhrzeit und Akku aus, soweit das iPad das zulässt. Wenn es stört oder nicht funktioniert, hier wieder ausschalten.'),
       h('div', { class: 'sect-title' }, 'TAGESABSCHLUSS'),
       h('div', { class: 'card' }, fToggle('Nach dem Abschluss PDF zum Versenden anbieten', o.autoPdf, (v) => { o.autoPdf = v; saveOps(); }),
         fText('Empfänger', o.reportMail, (v) => { o.reportMail = v; saveOps(); }, { caps: 'none', inputMode: 'email', placeholder: 'E-Mail-Adresse' })),
