@@ -11,6 +11,8 @@ const Cloud = (() => {
   async function load() {
     st = Object.assign(st, await DB.getSetting('cloud', {}));
     if (!st.deviceId) { st.deviceId = rnd(); st.key = rnd(); await save(); }
+    DB.onChange = () => dirty(); // jede Änderung (Produkte, Preise, Mitarbeiter, Einstellungen, Design, Belege …) wird gesichert
+    if (st.dirty) setTimeout(() => sync(false), 3000);
   }
   async function call(route, body) {
     const r = await fetch(CLOUD_URL + '/' + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(Object.assign({ device: st.deviceId, key: st.key }, body || {})) });

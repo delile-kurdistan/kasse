@@ -8,6 +8,10 @@ const DB = (() => {
   const VERSION = 1;
   const STORES = ['products', 'discounts', 'receipts', 'closings', 'settings'];
   let dbp = null;
+  /* Meldet jede Änderung an den Daten (für die automatische Cloud-Sicherung). */
+  const QUIET = ['cloud', 'lastBackup', 'idleMedia'];
+  const api = { onChange: null };
+  const changed = (store, key) => { if (store === 'settings' && QUIET.includes(key)) return; if (api.onChange) { try { api.onChange(store, key); } catch (e) { /* egal */ } } };
 
   function open() { return dbp || (dbp = openDb(NAME)); }
   function openDb(name) {
@@ -44,8 +48,8 @@ const DB = (() => {
 
   async function all(store) { const d = await open(); return req(d.transaction(store).objectStore(store).getAll()); }
   async function get(store, key) { const d = await open(); return req(d.transaction(store).objectStore(store).get(key)); }
-  async function put(store, val) { const d = await open(); const tx = d.transaction(store, 'readwrite'); tx.objectStore(store).put(val); return done(tx); }
-  async function del(store, key) { const d = await open(); const tx = d.transaction(store, 'readwrite'); tx.objectStore(store).delete(key); return done(tx); }
+  async function put(store, val) { const d = await open(); const tx = d.transaction(store, 'readwrite'); tx.objectStore(store).put(val); await done(tx); changed(store, val && val.key); }
+  async function del(store, key) { const d = await open(); const tx = d.transaction(store, 'readwrite'); tx.objectStore(store).delete(key); await done(tx); changed(store, key); }
   async function byIndex(store, index, value) { const d = await open(); return req(d.transaction(store).objectStore(store).index(index).getAll(value)); }
 
   async function getSetting(key, fallback) { const r = await get('settings', key); return r ? r.value : fallback; }
@@ -67,6 +71,7 @@ const DB = (() => {
       tx.objectStore('receipts').put(rec);
     };
     await done(tx);
+    changed('receipts');
     return rec;
   }
 
@@ -91,6 +96,7 @@ const DB = (() => {
       };
     };
     try { await done(tx); } catch (e) { if (!closing) return null; throw e; }
+    changed('closings');
     return closing;
   }
 
@@ -108,7 +114,8 @@ const DB = (() => {
       os.clear();
       for (const row of (data[s] || [])) os.put(row);
     }
-    return done(tx);
+    await done(tx);
+    changed('all');
   }
 
   /* Übungsmodus starten: Produkte, Rabatte, Mitarbeiter und Einstellungen aus der echten Kasse
@@ -134,5 +141,5 @@ const DB = (() => {
     await new Promise((res) => { const r = indexedDB.deleteDatabase(TRAIN); r.onsuccess = r.onerror = r.onblocked = () => res(); });
   }
 
-  return { demo, demoStart, demoStop, open, all, get, put, del, byIndex, getSetting, setSetting, addReceipt, closeDay, exportAll, replaceAll, STORES };
+  return Object.assign(api, { demo, demoStart, demoStop, open, all, get, put, del, byIndex, getSetting, setSetting, addReceipt, closeDay, exportAll, replaceAll, STORES });
 })();
