@@ -34,25 +34,30 @@ const Cloud = (() => {
     return JSON.stringify({ app: 'friseurmobil-kasse', format: 1, version: APP_VERSION, exported: new Date().toISOString(), data });
   }
   /* Hochladen: aktueller Stand + eine Tageskopie, damit ältere Stände erhalten bleiben */
+  /* Dateiname je Gerät: Zwei Installationen (z. B. Home-Bildschirm-App und Safari-Tab) überschreiben sich
+     sonst gegenseitig die Sicherung – genau das ist am 08.12.2026 passiert. */
+  const fileTag = () => 'Kasse-' + S.register.kasseId + '-' + String(st.deviceId).slice(0, 4);
   async function sync(force) {
-    if (!ready() || member() || !st.connected || busy || (!st.dirty && !force)) return false;
-    if (!navigator.onLine) return false;
+    if (!ready() || member() || busy || (!st.dirty && !force)) return false;
+    /* War das Gerät schon einmal verbunden, nach einem Fehler selbst wieder prüfen, statt dauerhaft aufzugeben. */
+    if (!st.connected) { if (!st.email) return false; await check(); if (!st.connected) return false; }
+    /* navigator.onLine ist auf älteren iPads unzuverlässig: einfach versuchen, ohne Netz scheitert der Aufruf sofort. */
     busy = true; st.lastTry = Date.now();
     try {
-      const k = S.register.kasseId;
-      await call('upload', { name: 'Kasse-' + k + '-aktuell.json', daily: 'Kasse-' + k + '-' + dISO(Date.now()) + '.json', content: await payload() });
+      const k = fileTag();
+      await call('upload', { name: k + '-aktuell.json', daily: k + '-' + dISO(Date.now()) + '.json', content: await payload() });
       st.dirty = false; st.lastUpload = Date.now(); st.lastError = '';
     } catch (e) { st.lastError = String(e.message || e); if (/nicht verbunden/.test(st.lastError)) st.connected = false; }
     busy = false; await save();
     return !st.lastError;
   }
   /* Nach jeder Änderung aufrufen: merkt vor und lädt kurz danach hoch */
-  function dirty() { if (!ready() || member()) return; st.dirty = true; save(); clearTimeout(timer); timer = setTimeout(() => sync(false), 4000); }
+  function dirty() { if (!ready() || member()) return; if (!st.dirty) st.dirtySince = Date.now(); st.dirty = true; save(); clearTimeout(timer); timer = setTimeout(() => sync(false), 4000); }
   /* Einmalige, benannte Sicherung (z. B. vor dem Einrichten des Geräte-Abgleichs). Liefert true bei Erfolg. */
   async function snapshot(label) {
     if (!ready() || !st.connected || !navigator.onLine) return false;
     try {
-      const name = ('Kasse-' + S.register.kasseId + '-' + label + '-' + dISO(Date.now()) + '-' + dTime(Date.now()).replace(':', '')).replace(/[^A-Za-z0-9 ._-]/g, '_') + '.json';
+      const name = (fileTag() + '-' + label + '-' + dISO(Date.now()) + '-' + dTime(Date.now()).replace(':', '')).replace(/[^A-Za-z0-9 ._-]/g, '_') + '.json';
       await call('upload', { name, content: await payload() });
       return true;
     } catch (e) { return false; }
@@ -71,13 +76,21 @@ const Cloud = (() => {
     if (!st.connected) return ['Die Cloud-Sicherung ist nicht verbunden (Administration › Einstellungen › Cloud-Sicherung).'];
     const w = [];
     if (st.lastError) w.push('VORSICHT: Die letzte Cloud-Sicherung ist fehlgeschlagen: ' + st.lastError);
-    else if (st.dirty && st.lastTry && Date.now() - (st.lastUpload || 0) > 12 * 3600e3) w.push('VORSICHT: Seit mehr als 12 Stunden konnte nichts in Google Drive gesichert werden. Bitte die Internetverbindung prüfen.');
+    const a = alarm(); if (a) w.push('VORSICHT: ' + a);
     return w;
+  }
+  /* Roter Hinweis an der Kasse: Es gibt Änderungen (z. B. Verkäufe), die seit mehr als 2 Stunden nicht gesichert werden konnten. */
+  function alarm() {
+    if (!ready() || member() || !st.email || !st.dirty) return '';
+    const since = Math.max(st.lastUpload || 0, st.dirtySince || 0);
+    if (Date.now() - since < 2 * 3600e3) return '';
+    const hrs = Math.floor((Date.now() - (st.lastUpload || since)) / 3600e3);
+    return 'Seit ' + (st.lastUpload ? hrs + ' Stunden' : 'längerer Zeit') + ' keine Sicherung in Google Drive' + (st.lastError ? ' (' + st.lastError + ')' : '') + '. Verkäufe sind auf diesem iPad gespeichert, aber nicht gesichert. Bitte Internet (Router) prüfen.';
   }
   window.addEventListener('online', () => sync(false));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && ready()) { check().then(() => sync(false)); } });
   setInterval(() => sync(false), 5 * 60000);
-  return { call, snapshot, load, check, authUrl, sync, dirty, restoreList, restore, disconnect, warnings, ready, state: () => st };
+  return { call, snapshot, load, check, authUrl, sync, dirty, restoreList, restore, disconnect, warnings, alarm, ready, state: () => st };
 })();
 
 /* Einstellungsseite */
