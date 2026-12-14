@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.9.4';
+const APP_VERSION = '1.9.5';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -293,6 +293,31 @@ async function render() {
   document.body.className = 'v-' + S.view + ' th-' + th + (th !== 'hell' ? ' skin' : '');
   $('#app').replaceChildren(el);
   if (el.onMounted) el.onMounted();
+  keepCart();
+}
+/* Offenen Warenkorb merken: Lädt die App neu (Update, iPad schließt die App, Absturz),
+   ist der angefangene Vorgang danach wieder da und kann abgerechnet werden. */
+const CART_KEY = 'fmCart' + (DB.demo ? 'Uebung' : '');
+let cartChecked = false; // erst nach dem Wiederherstellen beim Start mitschreiben, sonst würde der erste Bildschirm den Vorgang löschen
+function keepCart() {
+  if (!cartChecked) return;
+  try {
+    if (S.cart && S.cart.items && S.cart.items.length && !S.backfill) localStorage.setItem(CART_KEY, JSON.stringify({ ts: Date.now(), user: S.user || null, cart: S.cart }));
+    else localStorage.removeItem(CART_KEY);
+  } catch (e) { /* Speicher voll oder gesperrt: egal, der Beleg selbst liegt in der Datenbank */ }
+}
+async function restoreCart() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(CART_KEY) || 'null'); } catch (e) { saved = null; }
+  cartChecked = true;
+  if (!saved || !saved.cart || !Array.isArray(saved.cart.items) || !saved.cart.items.length) return;
+  S.cart = Object.assign(newCart(), saved.cart);
+  S.user = saved.user && S.staff.some((p) => p.id === saved.user) ? saved.user : null;
+  S.group = 'root'; S.page = 0;
+  await go('sale');
+  const who = currentStaff();
+  info('Offener Vorgang wiederhergestellt', 'Die Kasse wurde neu gestartet, während ein Verkauf offen war (' + dDate(saved.ts) + ', ' + dTime(saved.ts) + (who ? ', ' + who.name : '') + '):\n\n'
+    + S.cart.items.map((i) => '• ' + i.name).join('\n') + '\n\nSumme ' + fmt(calcCart(S.cart).total) + '\n\nBitte jetzt abrechnen. Wenn der Kunde schon gegangen ist und nicht bezahlt hat, die Positionen antippen, um sie zu entfernen.');
 }
 function go(view) { S.view = view; return render(); }
 
@@ -551,15 +576,22 @@ async function checkout() {
       given: cash ? pay.given : null, change: cash ? pay.given - due : null, tse: null
     };
     if (S.backfill) { rec.forDay = S.backfill.day; rec.notes.push('Nachtrag für den ' + dDate(bizTs(rec)) + ' (gebucht am ' + dDate(rec.ts) + ')'); }
-    await saveReceipt(rec);
-    if (typeof afterSale === 'function') await afterSale(rec);
+    try { await saveReceipt(rec); }
+    catch (e) {
+      /* Prüfen, ob der Beleg trotz Fehlermeldung schon in der Datenbank steht (dann nicht doppelt buchen). */
+      let back = null;
+      if (rec.id) { try { back = await DB.get('receipts', rec.id); } catch (e2) { back = null; } }
+      if (!back || back.ts !== rec.ts) throw e;
+      console.warn('Beleg gespeichert, Nacharbeit fehlgeschlagen', e);
+    }
+    if (typeof afterSale === 'function') { try { await afterSale(rec); } catch (e) { console.warn('Anwesenheit nicht gespeichert', e); } }
     S.cart = newCart(); S.group = 'root'; S.page = 0;
     if (S.staff.length && !S.backfill) { S.user = null; S.view = 'home'; }
     await render();
     toast('Beleg ' + rec.nr + ' gespeichert' + (rec.change ? ' · Rückgeld ' + fmt(rec.change) : ''), { label: 'Beleg anzeigen', fn: () => showReceipt(rec) });
   } catch (e) {
     console.error(e);
-    info('Fehler beim Speichern', 'Der Verkauf konnte nicht gespeichert werden: ' + (e.message || e));
+    info('NICHT GESPEICHERT', 'Dieser Verkauf wurde NICHT gespeichert (' + (e.message || e) + ').\n\nDer Warenkorb ist noch da. Bitte noch einmal auf den Haken tippen.\n\nKlappt es wieder nicht: Betrag und Leistung auf einen Zettel schreiben, die Kasse-App ganz schließen (nach oben wischen) und neu öffnen. Der offene Vorgang ist danach wieder da.');
   } finally { paying = false; }
 }
 /* Beleg speichern und – sofern angebunden – über die TSE absichern. */
@@ -1388,6 +1420,7 @@ async function boot() {
     await loadState();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     await render();
+    await restoreCart();
     appReady = true;
     setTimeout(() => autoClose(true), 1500);
   } catch (e) {
