@@ -97,8 +97,9 @@ const DB = (() => {
     return rec;
   }
 
-  /* Tagesabschluss: Abschluss anlegen und alle offenen Belege zuordnen – atomar. */
-  async function closeDay(build) {
+  /* Tagesabschluss: Abschluss anlegen und die offenen Belege zuordnen – atomar.
+     pick (optional) wählt aus den offenen Belegen die des abzuschließenden Tages aus. */
+  async function closeDay(build, pick) {
     const d = await open();
     const tx = d.transaction(['settings', 'receipts', 'closings'], 'readwrite');
     const st = tx.objectStore('settings');
@@ -109,7 +110,7 @@ const DB = (() => {
       const n = ((g.result && g.result.value) || 0) + 1;
       const q = rs.index('closingId').getAll(0);
       q.onsuccess = () => {
-        const recs = q.result;
+        const recs = pick ? pick(q.result) : q.result;
         closing = build(n, recs);
         if (!closing) { tx.abort(); return; }
         st.put(stamp('settings', { key: 'closingSeq', value: n }));
