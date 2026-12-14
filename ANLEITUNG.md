@@ -92,3 +92,25 @@ Administration › Einstellungen › Übungsmodus › „Übungsmodus starten".
 - Oben steht ein orangefarbener Balken. Belege tragen die Nummer „ÜB-…" und den Vermerk „Übungsbeleg".
 - Übungsdaten liegen in einer eigenen Datenbank. Echte Verkäufe, Belegnummern, Berichte und die Cloud-Sicherung bleiben unberührt.
 - Beenden über „Beenden" im Balken (Admin-PIN nötig). Dabei wird alles Geübte gelöscht.
+
+## Geräte-Abgleich (ab Version 1.9.0)
+
+Alle Geräte zeigen denselben Stand: Verkäufe, Stornos, Tagesabschlüsse, Produkte, Preise,
+Rabatte, Mitarbeiter, Design und Einstellungen. Jedes Gerät arbeitet weiter offline und
+holt den Abgleich nach, sobald Internet da ist. Technik: `js/sync.js`, Server-Teil im
+Vermittlungsdienst (`cloud/kasse-drive/index.ts`, Routen `sync-*` und `pair-*`),
+Tabellen in `cloud/sync-schema.sql`.
+
+1. **Am iPad im Laden** (Hauptkasse): Administration › Einstellungen › Geräte-Abgleich ›
+   „Dieses Gerät als Hauptkasse festlegen“. Vorher wird automatisch eine Sicherung in
+   Google Drive abgelegt; auf dem iPad wird nichts verändert.
+2. Am iPad „Weiteres Gerät koppeln (Code anzeigen)“ tippen.
+3. **Am neuen Gerät** die Kasse öffnen: Einstellungen › Geräte-Abgleich › „Mit
+   Kopplungscode verbinden“, Code eingeben. Das Gerät übernimmt den Stand der Hauptkasse.
+
+Regeln: Ein neues Gerät lädt seinen eigenen (leeren) Stand nie hoch. Belege werden im
+Abgleich nie gelöscht und nie durch einen anderen Beleg ersetzt; vergeben zwei Geräte ohne
+Internet dieselbe Belegnummer, bekommt der spätere eine neue Nummer. Tagesabschlüsse und
+das Wiederherstellen von Sicherungen gehen nur an der Hauptkasse. Jede überschriebene
+Fassung bleibt auf dem Server in `kasse_sync_history` erhalten. Ein eigenes
+Bildschirmschoner-Video wird nicht abgeglichen.

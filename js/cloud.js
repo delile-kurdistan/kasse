@@ -8,6 +8,8 @@ const Cloud = (() => {
   const rnd = () => { const a = new Uint8Array(24); crypto.getRandomValues(a); return [...a].map((x) => x.toString(16).padStart(2, '0')).join(''); };
   const save = () => DB.setSetting('cloud', st);
   const ready = () => !!CLOUD_URL && !DB.demo; // im Übungsmodus wird nie etwas hochgeladen
+  /* Weitere Geräte im Geräte-Abgleich sichern nicht selbst in Drive – das macht die Hauptkasse mit dem gemeinsamen Stand. */
+  const member = () => typeof Sync !== 'undefined' && Sync.isMember();
   async function load() {
     st = Object.assign(st, await DB.getSetting('cloud', {}));
     if (!st.deviceId) { st.deviceId = rnd(); st.key = rnd(); await save(); }
@@ -33,7 +35,7 @@ const Cloud = (() => {
   }
   /* Hochladen: aktueller Stand + eine Tageskopie, damit ältere Stände erhalten bleiben */
   async function sync(force) {
-    if (!ready() || !st.connected || busy || (!st.dirty && !force)) return false;
+    if (!ready() || member() || !st.connected || busy || (!st.dirty && !force)) return false;
     if (!navigator.onLine) return false;
     busy = true; st.lastTry = Date.now();
     try {
@@ -45,7 +47,16 @@ const Cloud = (() => {
     return !st.lastError;
   }
   /* Nach jeder Änderung aufrufen: merkt vor und lädt kurz danach hoch */
-  function dirty() { if (!ready()) return; st.dirty = true; save(); clearTimeout(timer); timer = setTimeout(() => sync(false), 4000); }
+  function dirty() { if (!ready() || member()) return; st.dirty = true; save(); clearTimeout(timer); timer = setTimeout(() => sync(false), 4000); }
+  /* Einmalige, benannte Sicherung (z. B. vor dem Einrichten des Geräte-Abgleichs). Liefert true bei Erfolg. */
+  async function snapshot(label) {
+    if (!ready() || !st.connected || !navigator.onLine) return false;
+    try {
+      const name = ('Kasse-' + S.register.kasseId + '-' + label + '-' + dISO(Date.now()) + '-' + dTime(Date.now()).replace(':', '')).replace(/[^A-Za-z0-9 ._-]/g, '_') + '.json';
+      await call('upload', { name, content: await payload() });
+      return true;
+    } catch (e) { return false; }
+  }
   async function restoreList() { return (await call('list')).files || []; }
   async function restore(fileId) {
     const j = JSON.parse((await call('download', { fileId })).content);
@@ -55,7 +66,7 @@ const Cloud = (() => {
   }
   async function disconnect() { try { await call('disconnect'); } catch (e) { /* egal */ } st.connected = false; st.email = ''; await save(); }
   function warnings() {
-    if (DB.demo) return [];
+    if (DB.demo || member()) return [];
     if (!ready()) return ['Die Cloud-Sicherung in Google Drive ist noch nicht eingerichtet. Bis dahin liegen alle Daten nur auf diesem iPad.'];
     if (!st.connected) return ['Die Cloud-Sicherung ist nicht verbunden (Administration › Einstellungen › Cloud-Sicherung).'];
     const w = [];
@@ -66,7 +77,7 @@ const Cloud = (() => {
   window.addEventListener('online', () => sync(false));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && ready()) { check().then(() => sync(false)); } });
   setInterval(() => sync(false), 5 * 60000);
-  return { load, check, authUrl, sync, dirty, restoreList, restore, disconnect, warnings, ready, state: () => st };
+  return { call, snapshot, load, check, authUrl, sync, dirty, restoreList, restore, disconnect, warnings, ready, state: () => st };
 })();
 
 /* Einstellungsseite */

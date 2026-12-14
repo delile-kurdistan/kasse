@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.8.3';
+const APP_VERSION = '1.9.0';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -110,6 +110,7 @@ async function loadState() {
   if (!S.staff.some((p) => p.id === S.user)) S.user = null;
   TSE.configure(S.tse);
   if (typeof Cloud !== 'undefined') await Cloud.load();
+  if (typeof Sync !== 'undefined') await Sync.load();
 }
 const saveLayout = () => DB.setSetting('layout', S.layout);
 const product = (id) => S.products.find((p) => p.id === id);
@@ -908,6 +909,7 @@ function summarize(recs) {
   return s;
 }
 async function doClosing() {
+  if (typeof Sync !== 'undefined' && Sync.isMember()) return info('Nur an der Hauptkasse', 'Tagesabschlüsse werden an der Hauptkasse (iPad im Laden) gemacht. Sie erscheinen danach automatisch auf diesem Gerät.');
   const open = await DB.byIndex('receipts', 'closingId', 0);
   if (!open.length) return info('Kein offener Tag', 'Seit dem letzten Tagesabschluss gibt es keine Verkäufe.');
   const day = Math.min(...open.map((r) => r.ts));
@@ -1237,7 +1239,7 @@ async function viewAudit() {
 
 /* ---------- Einstellungen ---------- */
 async function viewSettings() {
-  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['design', 'Startseite'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['demo', 'Übungsmodus'], ['ueber', 'Über']];
+  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['design', 'Startseite'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['sync', 'Geräte-Abgleich'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['demo', 'Übungsmodus'], ['ueber', 'Über']];
   const saveCo = () => DB.setSetting('company', S.company);
   const saveOps = () => DB.setSetting('ops', S.ops);
   let detail, right = null;
@@ -1275,6 +1277,8 @@ async function viewSettings() {
       hint('Sterne „Auto“ richten sich nach dem Umsatz der letzten 30 Tage im Vergleich zum besten Profil; mit 1 bis 5 legst du sie selbst fest. Sind Profile angelegt, zeigt das Hauptmenü die Profilauswahl. Nach jedem abgeschlossenen Verkauf kehrt die Kasse dorthin zurück. Jeder Beleg merkt sich, wer kassiert hat; die Berichte zeigen den Umsatz je Mitarbeiter. Ohne Profile startet der Verkauf wie bisher über „Verkauf starten“.'));
   } else if (S.setTab === 'cloud') {
     detail = await cloudSettingsEl();
+  } else if (S.setTab === 'sync') {
+    detail = await syncSettingsEl();
   } else if (S.setTab === 'idle') {
     detail = await idleSettingsEl();
   } else if (S.setTab === 'kasse') {

@@ -9,9 +9,20 @@ const DB = (() => {
   const STORES = ['products', 'discounts', 'receipts', 'closings', 'settings'];
   let dbp = null;
   /* Meldet jede Änderung an den Daten (für die automatische Cloud-Sicherung). */
-  const QUIET = ['cloud', 'lastBackup', 'idleMedia'];
-  const api = { onChange: null };
-  const changed = (store, key) => { if (store === 'settings' && QUIET.includes(key)) return; if (api.onChange) { try { api.onChange(store, key); } catch (e) { /* egal */ } } };
+  const QUIET = ['cloud', 'lastBackup', 'idleMedia', 'sync', '~del'];
+  /* Geräte-Abgleich: diese Einstellungen gehören nur zu diesem Gerät und werden nie abgeglichen. */
+  const LOCAL = ['cloud', 'lastBackup', 'idleMedia', 'sync', '~del'];
+  const isLocal = (store, key) => store === 'settings' && (LOCAL.includes(key) || String(key).startsWith('~'));
+  const api = { onChange: null, onSync: null, blockReplace: null };
+  const changed = (store, key) => {
+    if (!(store === 'settings' && QUIET.includes(key)) && api.onChange) { try { api.onChange(store, key); } catch (e) { /* egal */ } }
+    if (!isLocal(store, key) && api.onSync) { try { api.onSync(store, key); } catch (e) { /* egal */ } }
+  };
+  /* Jede Änderung bekommt einen fortlaufenden Zeitstempel (_t). Daran erkennt der Geräte-Abgleich,
+     was seit dem letzten Hochladen neu ist. _p markiert Datensätze, die von einem anderen Gerät kamen. */
+  let clock = 0;
+  const tick = () => (clock = Math.max(Date.now(), clock + 1));
+  const stamp = (store, v) => { if (v && typeof v === 'object' && !isLocal(store, v.key)) { v._t = tick(); delete v._p; } return v; };
 
   function open() { return dbp || (dbp = openDb(NAME)); }
   function openDb(name) {
@@ -48,8 +59,19 @@ const DB = (() => {
 
   async function all(store) { const d = await open(); return req(d.transaction(store).objectStore(store).getAll()); }
   async function get(store, key) { const d = await open(); return req(d.transaction(store).objectStore(store).get(key)); }
-  async function put(store, val) { const d = await open(); const tx = d.transaction(store, 'readwrite'); tx.objectStore(store).put(val); await done(tx); changed(store, val && val.key); }
-  async function del(store, key) { const d = await open(); const tx = d.transaction(store, 'readwrite'); tx.objectStore(store).delete(key); await done(tx); changed(store, key); }
+  async function put(store, val) { const d = await open(); const tx = d.transaction(store, 'readwrite'); tx.objectStore(store).put(stamp(store, val)); await done(tx); changed(store, store === 'settings' ? val && val.key : val && val.id); }
+  /* Löschen hinterlässt eine Löschmarke, damit der Abgleich das Löschen an die anderen Geräte weitergibt. */
+  async function del(store, key) {
+    const d = await open();
+    const local = isLocal(store, key);
+    const tx = d.transaction(local ? [store] : [store, 'settings'], 'readwrite');
+    tx.objectStore(store).delete(key);
+    if (!local) {
+      const t = tick(), st = tx.objectStore('settings'), g = st.get('~del');
+      g.onsuccess = () => { const list = ((g.result && g.result.value) || []).filter((x) => !(x.s === store && x.k === key)); list.push({ s: store, k: key, t }); st.put({ key: '~del', value: list }); };
+    }
+    await done(tx); changed(store, key);
+  }
   async function byIndex(store, index, value) { const d = await open(); return req(d.transaction(store).objectStore(store).index(index).getAll(value)); }
 
   async function getSetting(key, fallback) { const r = await get('settings', key); return r ? r.value : fallback; }
@@ -64,14 +86,14 @@ const DB = (() => {
     const g = st.get('receiptSeq');
     g.onsuccess = () => {
       const n = ((g.result && g.result.value) || 0) + 1;
-      st.put({ key: 'receiptSeq', value: n });
+      st.put(stamp('settings', { key: 'receiptSeq', value: n }));
       rec.id = n;
       rec.nr = (demo ? 'ÜB-' : '') + new Date(rec.ts).getFullYear() + '-' + n;
       if (demo) rec.demo = true;
-      tx.objectStore('receipts').put(rec);
+      tx.objectStore('receipts').put(stamp('receipts', rec));
     };
     await done(tx);
-    changed('receipts');
+    changed('receipts', rec.id);
     return rec;
   }
 
@@ -90,9 +112,9 @@ const DB = (() => {
         const recs = q.result;
         closing = build(n, recs);
         if (!closing) { tx.abort(); return; }
-        st.put({ key: 'closingSeq', value: n });
-        tx.objectStore('closings').put(closing);
-        for (const r of recs) { r.closingId = n; rs.put(r); }
+        st.put(stamp('settings', { key: 'closingSeq', value: n }));
+        tx.objectStore('closings').put(stamp('closings', closing));
+        for (const r of recs) { r.closingId = n; rs.put(stamp('receipts', r)); }
       };
     };
     try { await done(tx); } catch (e) { if (!closing) return null; throw e; }
@@ -107,15 +129,106 @@ const DB = (() => {
   }
 
   async function replaceAll(data) {
+    if (api.blockReplace) { const why = api.blockReplace(); if (why) throw new Error(why); }
     const d = await open();
     const tx = d.transaction(STORES, 'readwrite');
-    for (const s of STORES) {
-      const os = tx.objectStore(s);
-      os.clear();
-      for (const row of (data[s] || [])) os.put(row);
-    }
+    /* Gerätebezogene Einstellungen (Cloud-Zugang, Abgleich, Bildschirmschoner-Video) bleiben erhalten. */
+    const g = tx.objectStore('settings').getAll();
+    g.onsuccess = () => {
+      const keep = g.result.filter((x) => isLocal('settings', x.key));
+      for (const s of STORES) {
+        const os = tx.objectStore(s);
+        os.clear();
+        for (const row of (data[s] || [])) if (!isLocal(s, row && row.key)) os.put(stamp(s, row));
+      }
+      for (const x of keep) tx.objectStore('settings').put(x);
+    };
     await done(tx);
     changed('all');
+  }
+
+  /* ---- Geräte-Abgleich (wird von js/sync.js benutzt) ---- */
+  /* Alle Datensätze in EINER Lesetransaktion holen. t0 ist der Zeitstempel beim Start:
+     alles, was danach geändert wird, hat einen größeren Zeitstempel. */
+  async function syncScan() {
+    const d = await open();
+    const tx = d.transaction(STORES);
+    const t0 = clock = Math.max(Date.now(), clock + 1);
+    const out = {};
+    await Promise.all(STORES.map(async (s) => { out[s] = await req(tx.objectStore(s).getAll()); }));
+    return { t0, data: out };
+  }
+  /* Vom Server geholte Datensätze übernehmen. decide(store, key, local) entscheidet je Datensatz,
+     ob er übernommen wird (true) – lokale, noch nicht hochgeladene Änderungen bleiben so erhalten. */
+  async function syncApply(rows, decide) {
+    if (!rows.length) return 0;
+    const d = await open();
+    const tx = d.transaction(STORES, 'readwrite');
+    let n = 0;
+    for (const r of rows) {
+      if (!STORES.includes(r.store) || isLocal(r.store, r.key)) continue;
+      const os = tx.objectStore(r.store), k = parseKey(r.store, r.key);
+      const g = os.get(k);
+      g.onsuccess = () => {
+        const v = decide(r, g.result);
+        if (v === false) return;
+        n++;
+        if (r.deleted) os.delete(k);
+        else { const val = v && v !== true ? v : r.value; val._p = 1; os.put(val); }
+      };
+    }
+    await done(tx);
+    return n;
+  }
+  /* Belege und Abschlüsse haben Zahlen als Schlüssel, alles andere Text. */
+  function parseKey(store, key) { return (store === 'receipts' || store === 'closings') && /^\d+$/.test(String(key)) ? Number(key) : key; }
+  /* Kompletten Datenbestand durch den Stand der Hauptkasse ersetzen (nur beim Koppeln eines neuen Geräts).
+     Gerätebezogene Einstellungen (Cloud-Zugang, Abgleich, Bildschirmschoner-Video) bleiben. */
+  async function syncAdopt(rows) {
+    const d = await open();
+    const tx = d.transaction(STORES, 'readwrite');
+    const st = tx.objectStore('settings');
+    const g = st.getAll();
+    g.onsuccess = () => {
+      const keep = g.result.filter((x) => isLocal('settings', x.key) && x.key !== '~del');
+      for (const s of STORES) tx.objectStore(s).clear();
+      for (const x of keep) st.put(x);
+      for (const r of rows) if (!r.deleted && STORES.includes(r.store) && !isLocal(r.store, r.key) && r.value) { r.value._p = 1; tx.objectStore(r.store).put(r.value); }
+    };
+    await done(tx);
+  }
+  function syncSetClock(t) { clock = Math.max(clock, t || 0); }
+  /* Beleg umnummerieren, wenn ein anderes Gerät dieselbe Nummer schon vergeben hat (nur beim Verkauf auf zwei Geräten ohne Internet). */
+  async function syncRenumber(oldId) {
+    const d = await open();
+    const tx = d.transaction(['settings', 'receipts'], 'readwrite');
+    const st = tx.objectStore('settings'), rs = tx.objectStore('receipts');
+    let result = null;
+    const g = st.get('receiptSeq');
+    g.onsuccess = () => {
+      const a = rs.getAll();
+      a.onsuccess = () => {
+        const all = a.result, rec = all.find((x) => x.id === oldId);
+        if (!rec) return;
+        const n = Math.max((g.result && g.result.value) || 0, ...all.map((x) => x.id)) + 1;
+        st.put(stamp('settings', { key: 'receiptSeq', value: n }));
+        const oldNr = rec.nr;
+        rec.id = n; rec.nr = (rec.demo ? 'ÜB-' : '') + new Date(rec.ts).getFullYear() + '-' + n;
+        rec.notes = (rec.notes || []).concat(['Nummer geändert (vorher ' + oldNr + '), weil ein anderes Gerät dieselbe Nummer vergeben hatte']);
+        rs.delete(oldId);
+        rs.put(stamp('receipts', rec));
+        for (const x of all) {
+          if (x === rec) continue;
+          let ch = false;
+          if (x.refId === oldId && x.ref === oldNr) { x.refId = n; x.ref = rec.nr; ch = true; }
+          if (x.stornoBy === oldNr && rec.type === 'storno' && rec.refId === x.id) { x.stornoBy = rec.nr; ch = true; }
+          if (ch) rs.put(stamp('receipts', x));
+        }
+        result = rec;
+      };
+    };
+    await done(tx);
+    return result;
   }
 
   /* Übungsmodus starten: Produkte, Rabatte, Mitarbeiter und Einstellungen aus der echten Kasse
@@ -141,5 +254,5 @@ const DB = (() => {
     await new Promise((res) => { const r = indexedDB.deleteDatabase(TRAIN); r.onsuccess = r.onerror = r.onblocked = () => res(); });
   }
 
-  return Object.assign(api, { demo, demoStart, demoStop, open, all, get, put, del, byIndex, getSetting, setSetting, addReceipt, closeDay, exportAll, replaceAll, STORES });
+  return Object.assign(api, { isLocal, syncScan, syncApply, syncAdopt, syncSetClock, syncRenumber, parseKey, demo, demoStart, demoStop, open, all, get, put, del, byIndex, getSetting, setSetting, addReceipt, closeDay, exportAll, replaceAll, STORES });
 })();

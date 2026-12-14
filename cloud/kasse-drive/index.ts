@@ -70,7 +70,7 @@ async function device(b: { device?: string; key?: string }) {
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
-  const route = url.pathname.split("/").pop();
+  const route = url.pathname.split("/").pop() || "";
   const self = `${env("SUPABASE_URL")}/functions/v1/kasse-drive`;
   try {
     if (req.method === "OPTIONS") return new Response(null, { headers: cors });
@@ -109,11 +109,75 @@ Deno.serve(async (req) => {
     if (req.method !== "POST") return json({ error: "Unbekannte Anfrage" }, 404);
     if (ORIGIN && req.headers.get("origin") !== ORIGIN) return json({ error: "Herkunft nicht erlaubt" }, 403);
     const b = await req.json();
+
+    /* Weiteres Gerät mit dem Kopplungscode der Hauptkasse anmelden (ohne Google-Anmeldung auf dem Gerät). */
+    if (route === "pair-join") {
+      if (!okId(b.device) || !okId(b.key)) return json({ error: "Ungültige Anfrage" }, 400);
+      const code = String(b.code || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (code.length !== 8) return json({ error: "Der Code hat 8 Zeichen." }, 400);
+      const { data: pc } = await db.from("kasse_pair").select("*").eq("code_hash", await sha(code)).maybeSingle();
+      if (!pc || Date.parse(pc.expires_at) < Date.now()) return json({ error: "Der Code ist falsch oder abgelaufen. Bitte an der Hauptkasse einen neuen Code erzeugen." }, 403);
+      await db.from("kasse_pair").delete().eq("code_hash", pc.code_hash);
+      if (b.device === pc.created_by) return json({ error: "Das ist die Hauptkasse selbst." }, 400);
+      const { error } = await db.from("kasse_devices").upsert({ device_id: b.device, key_hash: await sha(b.key), sub: pc.sub });
+      if (error) throw new Error(error.message);
+      return json({ ok: true });
+    }
+
     const d = await device(b);
     if (route === "status") return json(d ? { connected: true, email: d.acc.email, folder: FOLDER, lastUpload: d.dev.last_upload ?? null } : { connected: false });
     if (!d) return json({ error: "Dieses Gerät ist nicht verbunden" }, 401);
 
     if (route === "disconnect") { await db.from("kasse_devices").delete().eq("device_id", d.dev.device_id); return json({ ok: true }); }
+
+    /* ---------- Geräte-Abgleich ---------- */
+    if (route.startsWith("sync-") || route === "pair-create") {
+      const sub = d.acc.sub, me = d.dev.device_id;
+      const { data: grp } = await db.from("kasse_sync_groups").select("*").eq("sub", sub).maybeSingle();
+      const isMain = !!grp && grp.main_device === me;
+      if (route === "sync-status") {
+        const { count } = await db.from("kasse_sync").select("key", { count: "exact", head: true }).eq("sub", sub);
+        return json({ group: grp ? { ready: grp.ready, since: grp.created_at } : null, isMain, rows: count || 0 });
+      }
+      if (route === "sync-found") {
+        if (grp) return isMain ? json({ ok: true, resume: true }) : json({ error: "Es gibt schon eine Hauptkasse. Dieses Gerät kann nur dazukommen." }, 409);
+        const { count } = await db.from("kasse_sync").select("key", { count: "exact", head: true }).eq("sub", sub);
+        if (count) return json({ error: "Es liegen schon Daten im Abgleich." }, 409);
+        const { error } = await db.from("kasse_sync_groups").insert({ sub, main_device: me });
+        if (error) return json({ error: "Es gibt schon eine Hauptkasse." }, 409);
+        return json({ ok: true });
+      }
+      if (!grp) return json({ error: "Der Geräte-Abgleich ist noch nicht eingerichtet." }, 409);
+      if (!grp.ready && !isMain) return json({ error: "Die Hauptkasse lädt ihren Stand gerade noch hoch. Bitte kurz warten." }, 409);
+      if (route === "sync-ready") {
+        if (!isMain) return json({ error: "Nur die Hauptkasse" }, 403);
+        await db.from("kasse_sync_groups").update({ ready: true }).eq("sub", sub);
+        return json({ ok: true });
+      }
+      if (route === "sync-push") {
+        const rows = Array.isArray(b.rows) ? b.rows : [];
+        if (rows.length > 500) return json({ error: "Zu viele Datensätze auf einmal" }, 400);
+        const { data, error } = await db.rpc("kasse_sync_push", { p_sub: sub, p_device: me, p_rows: rows });
+        if (error) throw new Error(error.message);
+        return json(data);
+      }
+      if (route === "sync-pull") {
+        const since = Math.max(0, Number(b.since) || 0);
+        const { data, error } = await db.from("kasse_sync").select("store,key,value,deleted,seq,device_id").eq("sub", sub).gt("seq", since).order("seq").limit(500);
+        if (error) throw new Error(error.message);
+        return json({ rows: data, more: data.length === 500 });
+      }
+      if (route === "pair-create") {
+        if (!grp.ready) return json({ error: "Der Geräte-Abgleich ist noch nicht fertig eingerichtet." }, 409);
+        const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", a = new Uint8Array(8);
+        crypto.getRandomValues(a);
+        const code = [...a].map((x) => A[x % A.length]).join("");
+        await db.from("kasse_pair").delete().lt("expires_at", new Date().toISOString());
+        await db.from("kasse_pair").insert({ code_hash: await sha(code), sub, created_by: me, expires_at: new Date(Date.now() + 600e3).toISOString() });
+        return json({ code: code.slice(0, 4) + "-" + code.slice(4), minutes: 10 });
+      }
+      return json({ error: "Unbekannte Anfrage" }, 404);
+    }
 
     const token = await accessToken(d.acc.refresh_token);
     const folder = await ensureFolder(token, d.acc);
