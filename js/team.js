@@ -121,6 +121,7 @@ async function healthWarnings(recs) {
   if (req) w.push(req + ' Löschanfrage(n) für geparkte Vorgänge warten auf Freigabe (Administration › Freigaben).');
   if (typeof Cloud !== 'undefined') Cloud.warnings().forEach((x) => w.push(x));
   if (typeof Sync !== 'undefined') Sync.warnings().forEach((x) => w.push(x));
+  if (browserTab()) w.push('VORSICHT: Diese Kasse ist im Safari-Browser geöffnet, nicht über das Symbol auf dem Home-Bildschirm. Safari hat einen eigenen, getrennten Speicher und kann ihn nach einigen Tagen ohne Benutzung löschen. Bitte nur über das Kassen-Symbol auf dem Home-Bildschirm kassieren.');
   if (S.saveError) w.push('VORSICHT: Beim Speichern ist ein Fehler aufgetreten: ' + S.saveError);
   return w;
 }
@@ -129,6 +130,7 @@ window.addEventListener('unhandledrejection', (e) => { const m = String((e.reaso
 /* ---------- Hauptmenü mit Profilauswahl ---------- */
 viewHome = async function () {
   S.adminOk = false;
+  if (browserTab() && !(await DB.getSetting('receiptSeq', 0)) && !sessionStorage.getItem('fmTabOk')) return tabGuardEl();
   const recs = await DB.all('receipts');
   const sc = staffScores(recs), warns = await healthWarnings(recs);
   const alarm = warns.some((x) => x.startsWith('VORSICHT'));
@@ -631,3 +633,30 @@ if (DB.demo) {
 }
 
 boot();
+
+/* ---------- 1.9.4: Schutz vor getrenntem Speicher und vor unbemerkt ausgefallener Sicherung ---------- */
+/* Auf iPad/iPhone hat der Safari-Tab einen anderen Speicher als die App auf dem Home-Bildschirm.
+   Wer dort kassiert, bucht in eine zweite, leere Kasse – die Verkäufe fehlen dann in der echten Kasse. */
+function browserTab() {
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const app = window.navigator.standalone === true || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches;
+  return ios && !app && !DB.demo && !(typeof Sync !== 'undefined' && Sync.isMember());
+}
+function tabGuardEl() {
+  return h('div', { class: 'home' }, h('div', { class: 'home-main tabguard' },
+    h('div', { class: 'wordmark' }, h('span', null, 'Friseurmobil'), h('b', null, 'Kasse')),
+    h('h2', null, 'Hier bitte nicht kassieren'),
+    h('p', null, 'Die Kasse ist gerade im Safari-Browser geöffnet. Verkäufe, die hier gebucht werden, landen NICHT in der richtigen Kasse.'),
+    h('p', null, h('b', null, 'Bitte Safari schließen und die Kasse über das Symbol „Kasse“ auf dem Home-Bildschirm öffnen.')),
+    h('button', { class: 'link', onclick: async () => { if (!await adminPinOk()) return; sessionStorage.setItem('fmTabOk', '1'); render(); } }, 'Trotzdem hier benutzen (Admin-PIN)')));
+}
+function updBackupBar() {
+  const a = typeof Cloud !== 'undefined' && !DB.demo ? Cloud.alarm() : '';
+  let el = $('#bkbar');
+  document.documentElement.classList.toggle('bkwarn', !!a);
+  if (!a) { if (el) el.remove(); return; }
+  if (!el) { el = h('div', { id: 'bkbar', onclick: () => info('Sicherung fehlt', a) }); document.body.append(el); }
+  el.textContent = '⚠ Keine Sicherung seit über 2 Stunden – Internet prüfen (antippen für Details)';
+}
+setInterval(updBackupBar, 30000);
+setTimeout(updBackupBar, 5000);

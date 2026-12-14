@@ -613,3 +613,13 @@ body.skin, body.skin.v-sale, body.skin.v-layout { background: var(--page); color
 .admin-corner svg { width: 20px; height: 20px; }
 /* Nachtrag-Modus in der Verkaufsansicht */
 .chip.backfill, .skin .chip.backfill { background: #e8590c; color: #fff; box-shadow: none; max-width: none; display: inline-flex; align-items: center; }
+
+/* 1.9.4: roter Hinweis, wenn die Sicherung länger ausfällt, und Sperre im Safari-Tab */
+#bkbar { position: fixed; left: 0; right: 0; top: 0; z-index: 151; height: calc(30px + var(--sat)); padding: var(--sat) 14px 0; display: flex; align-items: center; justify-content: center; gap: 12px; background: #ff3b30; color: #fff; font-size: 14px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; overflow: hidden; }
+html.bkwarn #app, html.bkwarn body.v-sale #app { top: calc(30px + var(--sat)); padding-top: 0; }
+html.bkwarn #toasts { top: calc(44px + var(--sat)); }
+html.bkwarn .dialog.pay { --p: min(0.0488vw, calc((100vh - 46px) * 0.000651)); margin-top: 30px; }
+@media print { #bkbar { display: none !important; } }
+.tabguard { max-width: 620px; margin: 0 auto; width: 100%; text-align: center; gap: 14px; }
+.tabguard h2 { font-size: 30px; margin: 8px 0 0; color: #ff3b30; }
+.tabguard p { font-size: 18px; line-height: 1.45; margin: 0; }

@@ -24,7 +24,17 @@ const DB = (() => {
   const tick = () => (clock = Math.max(Date.now(), clock + 1));
   const stamp = (store, v) => { if (v && typeof v === 'object' && !isLocal(store, v.key)) { v._t = tick(); delete v._p; } return v; };
 
-  function open() { return dbp || (dbp = openDb(NAME)); }
+  /* Ältere iPads trennen die Datenbankverbindung manchmal, wenn die App lange im Hintergrund war
+     („Connection to Indexed Database server lost“). Dann würde jedes Speichern scheitern.
+     Deshalb wird die Verbindung vor jeder Benutzung kurz geprüft und bei Bedarf neu geöffnet. */
+  async function open() {
+    if (dbp) {
+      try { const d = await dbp; d.transaction('settings'); return d; }
+      catch (e) { console.warn('Datenbank neu verbinden', e); dbp = null; }
+    }
+    dbp = openDb(NAME);
+    return dbp;
+  }
   function openDb(name) {
     return new Promise((res, rej) => {
       const r = indexedDB.open(name, VERSION);
@@ -40,7 +50,7 @@ const DB = (() => {
         if (!d.objectStoreNames.contains('closings')) d.createObjectStore('closings', { keyPath: 'id' });
         if (!d.objectStoreNames.contains('settings')) d.createObjectStore('settings', { keyPath: 'key' });
       };
-      r.onsuccess = () => res(r.result);
+      r.onsuccess = () => { const d = r.result; d.onclose = () => { if (name === NAME) dbp = null; }; d.onversionchange = () => { d.close(); if (name === NAME) dbp = null; }; res(d); };
       r.onerror = () => rej(r.error);
       r.onblocked = () => rej(new Error('Datenbank ist blockiert'));
     });
