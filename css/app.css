@@ -606,3 +606,8 @@ body.skin, body.skin.v-sale, body.skin.v-layout { background: var(--page); color
 .skin.th-schwarz .sale.fx .cartbar { background: #17171a !important; } .skin.th-gold .sale.fx .cartbar { background: linear-gradient(180deg,#1f1a12,#14110c) !important; }
 
 .home-logo, .home .wordmark { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; touch-action: manipulation; }
+
+/* Schloss oben rechts, wenn die Fußleiste ausgeblendet ist */
+.admin-corner { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 12px); right: calc(env(safe-area-inset-right, 0px) + 14px); width: 44px; height: 44px; border-radius: 22px; border: 0; background: rgba(128,128,128,.14); color: inherit; opacity: .45; display: flex; align-items: center; justify-content: center; z-index: 5; }
+.admin-corner:active { opacity: .9; }
+.admin-corner svg { width: 20px; height: 20px; }

@@ -143,8 +143,12 @@ viewHome = async function () {
         : h('button', { class: 'btn big', onclick: () => { S.user = null; S.group = 'root'; S.page = 0; go('sale'); } }, icon('play'), 'Verkauf starten'),
       h('button', { class: 'btn outline', onclick: () => go('sales') }, icon('list'), 'Verkäufe vom ' + dShort(Date.now())),
       warns.length ? h('button', { class: 'warnbtn' + (alarm ? ' alarm' : ''), onclick: () => info('Hinweise', warns.join('\n\n')) }, icon('warn'), warns.length + (warns.length === 1 ? ' Hinweis' : ' Hinweise')) : null),
-    S.ops.hideFoot ? null : tabbar('home'));
+    footHidden() ? h('button', { class: 'admin-corner', 'aria-label': 'Administration', onclick: openAdmin }, icon('lock')) : tabbar('home'));
 };
+/* Fußleiste nur an der Hauptkasse ausblenden – weitere Geräte (Laptop) zeigen sie immer.
+   Ist sie ausgeblendet, bleibt oben rechts ein dezentes Schloss für die Administration (mit Admin-PIN);
+   bei aktivem geführtem Zugriff wird der Rand des Bildschirms ohnehin gesperrt. */
+function footHidden() { return !!S.ops.hideFoot && !(typeof Sync !== 'undefined' && Sync.isMember()); }
 /* Logo zwei Sekunden festhalten öffnet die Administration (nötig, wenn die Fußleiste ausgeblendet ist) */
 function holdForAdmin(el) {
   let t = 0;
