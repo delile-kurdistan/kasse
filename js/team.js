@@ -339,14 +339,13 @@ async function viewBackfill() {
       h('div', { class: 'card' },
         fText('Tag', B.day, (v) => { B.day = v; render(); }, { type: 'date' }),
         S.staff.length ? fSeg('Mitarbeiter', S.staff.map((p) => ({ v: p.id, l: p.name })).concat([{ v: '', l: 'Unbekannt' }]), B.staffId, (v) => { B.staffId = v; render(); }) : null),
-      hint('Für Umsätze, die an einem früheren Tag ohne Kasse aufgeschrieben wurden. Danach tippst du jeden Kunden wie gewohnt als eigenen Verkauf ein. Der Beleg bekommt die heutige Uhrzeit und kommt in den nächsten Tagesabschluss; im Dashboard, im Kalender und bei den Quittungen zählt er für den gewählten Tag und Mitarbeiter. Auf dem Beleg steht „Nachtrag für den …".'),
+      h('div', { class: 'bf-actions' },
+        h('button', { class: 'btn', onclick: () => start(false) }, icon('play'), 'Einzelne Kunden nachtragen'),
+        h('div', { class: 'bf-lump' }, h('input', { type: 'text', inputMode: 'decimal', placeholder: 'Nur Tagessumme, z. B. 100', value: B.lump || '', oninput: (e) => { B.lump = e.target.value; } }),
+          h('button', { class: 'btn outline', onclick: () => start(true) }, icon('plus'), 'Tagessumme nachtragen'))),
       h('div', { class: 'sect-title' }, 'SCHON GEBUCHT AM ' + dDate(B.day + 'T12:00:00') + ' (ALLE MITARBEITER) · ' + recs.length + ' BELEGE · ' + fmt(sum)),
       recs.length ? h('div', { class: 'card' }, recs.map((r) => recRow(r, render))) : h('p', { class: 'empty' }, 'Für diesen Tag ist hier noch nichts gebucht.'),
-      h('button', { class: 'btn big', onclick: () => start(false) }, icon('play'), 'Einzelne Kunden nachtragen'),
-      h('div', { class: 'sect-title' }, 'ODER: NUR DIE TAGESSUMME IST BEKANNT'),
-      h('div', { class: 'card' }, fText('Tagessumme (€)', B.lump || '', (v) => { B.lump = v; }, { inputMode: 'decimal', placeholder: 'z. B. 100' })),
-      hint('Wenn nicht bekannt ist, welche Leistungen es waren (z. B. nur die Abendzählung liegt vor): Die Summe wird als ein Posten „Tagesumsatz ohne Aufschlüsselung" mit 19 % gebucht, mit Vermerk „Tagessumme laut Abendzählung". Mitarbeiter dafür am besten auf „Unbekannt" lassen. In der Verkaufsansicht dann nur noch auf den Haken tippen.'),
-      h('button', { class: 'btn outline block', onclick: () => start(true) }, icon('plus'), 'Tagessumme nachtragen')));
+      hint('Einzelne Kunden: wie gewohnt jeden Kunden als eigenen Verkauf eintippen. Tagessumme: wenn nur die Abendzählung bekannt ist; sie wird als ein Posten „Tagesumsatz ohne Aufschlüsselung“ (19 %) mit Vermerk gebucht, Mitarbeiter dann auf „Unbekannt“. Jeder Nachtrag bekommt die heutige Uhrzeit, kommt in den Tagesabschluss von heute und zählt im Dashboard für den gewählten Tag.')));
 }
 
 /* ---------- Dashboard mit Kalender ---------- */
@@ -414,13 +413,15 @@ async function viewDashboard() {
         shifts.length ? shifts.map((s) => tr([s.name, dTime(s.in), s.out ? dTime(s.out) : dTime(s.last) + '*', hm(shiftMs(s)), fmt((st[s.name] || { rev: 0 }).rev)])) : h('p', { class: 'empty' }, 'Keine Anmeldung an diesem Tag.')),
       shifts.some((s) => !s.out) ? hint('* kein Feierabend eingetragen: Ende = letzte Aktivität an der Kasse.') : null,
       h('div', { class: 'sect-title' }, 'BUCHUNGEN'), cur.length ? h('div', { class: 'card' }, cur.slice().sort((x, y) => x.id - y.id).map((r) => recRow(r, render))) : h('p', { class: 'empty' }, 'Keine Verkäufe an diesem Tag.'),
-      +a < +startOfDay(Date.now()) ? h('button', { class: 'btn outline block', onclick: () => { S.bf = { day: dISO(+a), staffId: (S.bf && S.bf.staffId) || (S.staff[0] || {}).id || '' }; go('backfill'); } }, icon('plus'), 'Umsatz für diesen Tag nachtragen') : null];
+];
   }
   const seg = h('div', { class: 'seg small' }, [['tag', 'Tag'], ['woche', 'KW'], ['monat', 'Monat'], ['jahr', 'Jahr']].map(([v, l]) => h('button', { class: mode === v ? 'on' : '', onclick: () => { D.mode = v; render(); } }, l)));
   return h('div', { class: 'page dash' },
     h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('admin') }, 'Fertig'), seg,
       h('div', { class: 'dash-nav' }, h('button', { class: 'link big', 'aria-label': 'Zurück', onclick: () => step(-1) }, '‹'), h('h2', null, title), h('button', { class: 'link big', 'aria-label': 'Weiter', onclick: () => step(1) }, '›')),
-      h('button', { class: 'link', onclick: () => { D.ref = Date.now(); render(); } }, 'Heute')),
+      h('div', { class: 'dash-act' },
+        mode === 'tag' && +a < +startOfDay(Date.now()) ? h('button', { class: 'link strong', onclick: () => { S.bf = { day: dISO(+a), staffId: (S.bf && S.bf.staffId) || (S.staff[0] || {}).id || '' }; go('backfill'); } }, '+ Nachtragen') : null,
+        h('button', { class: 'link', onclick: () => { D.ref = Date.now(); render(); } }, 'Heute'))),
     h('div', { class: 'page-body' }, kpis, body));
 }
 
