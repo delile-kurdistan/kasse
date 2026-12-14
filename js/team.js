@@ -318,24 +318,33 @@ viewAdmin = async function () {
 async function viewBackfill() {
   const B = S.bf || (S.bf = { day: dISO(addDays(new Date(), -1)), staffId: (S.staff[0] || {}).id || '' });
   const today = dISO(Date.now());
-  const recs = (await DB.all('receipts')).filter((r) => dISO(bizTs(r)) === B.day && (!S.staff.length || r.staffId === B.staffId)).sort((a, b) => a.ts - b.ts);
+  const recs = (await DB.all('receipts')).filter((r) => dISO(bizTs(r)) === B.day).sort((a, b) => a.ts - b.ts);
   const sum = recs.reduce((t, r) => t + r.total, 0);
   const who = S.staff.find((p) => p.id === B.staffId);
-  const start = () => {
+  const start = (lump) => {
     if (!B.day || B.day >= today) { toast('Bitte einen vergangenen Tag wählen'); return; }
-    if (S.staff.length && !who) { toast('Bitte einen Mitarbeiter wählen'); return; }
-    S.backfill = { day: B.day }; S.user = who ? who.id : null; S.cart = newCart(); S.group = 'root'; S.page = 0; go('sale');
+    if (S.staff.length && B.staffId && !who) { toast('Bitte einen Mitarbeiter wählen'); return; }
+    let cents = 0;
+    if (lump) { cents = Math.round(parseFloat(String(B.lump || '').replace(/[^0-9,.]/g, '').replace(',', '.')) * 100); if (!(cents > 0)) { toast('Bitte die Tagessumme eingeben'); return; } }
+    S.backfill = { day: B.day }; S.user = who ? who.id : null; S.cart = newCart(); S.group = 'root'; S.page = 0;
+    // Sammelnachtrag: ein Posten über die ganze Tagessumme, 19 % (Dienstleistungen), mit Herkunftsvermerk
+    if (lump) { S.cart.items.push({ pid: '', name: 'Tagesumsatz ohne Aufschlüsselung', price: cents, vat: 19, qty: 1, disc: null }); S.cart.notes.push('Tagessumme laut Abendzählung, keine Einzelbelege'); B.lump = ''; }
+    go('sale');
   };
   return h('div', { class: 'page' },
     h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('dashboard') }, 'Zurück'), h('h2', null, 'Umsatz nachtragen'), h('span')),
     h('div', { class: 'page-body' },
       h('div', { class: 'card' },
         fText('Tag', B.day, (v) => { B.day = v; render(); }, { type: 'date' }),
-        S.staff.length ? fSeg('Mitarbeiter', S.staff.map((p) => ({ v: p.id, l: p.name })), B.staffId, (v) => { B.staffId = v; render(); }) : null),
+        S.staff.length ? fSeg('Mitarbeiter', S.staff.map((p) => ({ v: p.id, l: p.name })).concat([{ v: '', l: 'Unbekannt' }]), B.staffId, (v) => { B.staffId = v; render(); }) : null),
       hint('Für Umsätze, die an einem früheren Tag ohne Kasse aufgeschrieben wurden. Danach tippst du jeden Kunden wie gewohnt als eigenen Verkauf ein. Der Beleg bekommt die heutige Uhrzeit und kommt in den nächsten Tagesabschluss; im Dashboard, im Kalender und bei den Quittungen zählt er für den gewählten Tag und Mitarbeiter. Auf dem Beleg steht „Nachtrag für den …".'),
-      h('div', { class: 'sect-title' }, 'SCHON GEBUCHT AM ' + dDate(B.day + 'T12:00:00') + (who ? ' · ' + who.name.toUpperCase() : '') + ' · ' + recs.length + ' BELEGE · ' + fmt(sum)),
+      h('div', { class: 'sect-title' }, 'SCHON GEBUCHT AM ' + dDate(B.day + 'T12:00:00') + ' (ALLE MITARBEITER) · ' + recs.length + ' BELEGE · ' + fmt(sum)),
       recs.length ? h('div', { class: 'card' }, recs.map((r) => recRow(r, render))) : h('p', { class: 'empty' }, 'Für diesen Tag ist hier noch nichts gebucht.'),
-      h('button', { class: 'btn big', onclick: start }, icon('play'), 'Weiter zum Nachtragen')));
+      h('button', { class: 'btn big', onclick: () => start(false) }, icon('play'), 'Einzelne Kunden nachtragen'),
+      h('div', { class: 'sect-title' }, 'ODER: NUR DIE TAGESSUMME IST BEKANNT'),
+      h('div', { class: 'card' }, fText('Tagessumme (€)', B.lump || '', (v) => { B.lump = v; }, { inputMode: 'decimal', placeholder: 'z. B. 135' })),
+      hint('Wenn nicht bekannt ist, welche Leistungen es waren (z. B. nur die Abendzählung liegt vor): Die Summe wird als ein Posten „Tagesumsatz ohne Aufschlüsselung" mit 19 % gebucht, mit Vermerk „Tagessumme laut Abendzählung". Mitarbeiter dafür am besten auf „Unbekannt" lassen. In der Verkaufsansicht dann nur noch auf den Haken tippen.'),
+      h('button', { class: 'btn outline block', onclick: () => start(true) }, icon('plus'), 'Tagessumme nachtragen')));
 }
 
 /* ---------- Dashboard mit Kalender ---------- */
