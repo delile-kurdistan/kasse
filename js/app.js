@@ -173,6 +173,9 @@ async function migrate3() {
 }
 const saveStaff = () => DB.setSetting('staff', S.staff);
 const currentStaff = () => S.staff.find((p) => p.id === S.user) || null;
+/* Geschäftstag eines Belegs: bei einem Nachtrag der nachgetragene Tag (12 Uhr), sonst der Buchungszeitpunkt.
+   Der Beleg selbst behält immer die echte Buchungszeit (ts) und kommt in den nächsten Tagesabschluss. */
+const bizTs = (r) => (r && r.forDay ? +new Date(r.forDay + 'T12:00:00') : r.ts);
 function avatarEl(p, cls) {
   const a = h('span', { class: 'avatar ' + (cls || '') });
   if (p.img) a.style.backgroundImage = 'url(' + JSON.stringify(p.img) + ')';
@@ -280,6 +283,7 @@ function printEl(el) {
 let renderToken = 0;
 async function render() {
   const my = ++renderToken;
+  if (S.backfill && S.view !== 'sale') S.backfill = null; // Nachtrag-Modus gilt nur in der Verkaufsansicht, nie für spätere normale Verkäufe
   const views = { home: viewHome, sale: viewSale, sales: viewSales, admin: viewAdmin, products: viewProducts, discounts: viewDiscounts, layout: viewLayout, reports: viewReports, backup: viewBackup, audit: viewAudit, settings: viewSettings, ...(window.EXTRA_VIEWS || {}) };
   let el;
   try { el = await views[S.view](); }
@@ -404,7 +408,8 @@ function viewSale() {
   const cart = S.cart;
   const filled = cart.items.length || cart.saleDisc || cart.notes.length || cart.voucher;
   const left = h('div', { class: 'cart-items' });
-  if (!filled) left.append(h('button', { class: 'endbtn', onclick: () => go('home') }, icon('x'), h('span', null, 'Beenden')));
+  if (!filled) left.append(h('button', { class: 'endbtn', onclick: () => { if (S.backfill) { S.backfill = null; S.user = null; return go('backfill'); } go('home'); } }, icon('x'), h('span', null, S.backfill ? 'Nachtrag beenden' : 'Beenden')));
+  if (S.backfill) left.append(h('span', { class: 'chip backfill' }, 'Nachtrag ' + dDate(S.backfill.day + 'T12:00:00') + ' · ' + ((currentStaff() || {}).name || 'ohne Profil')));
   if (!filled && S.parked.length) left.append(h('button', { class: 'chip parkchip', onclick: () => showParked() }, h('b', null, 'P'), S.parked.length + ' geparkt'));
   cart.items.forEach((it, idx) => {
     const p = product(it.pid);
@@ -545,10 +550,11 @@ async function checkout() {
       notes: S.cart.notes.slice(), total: c.total, vatRows: c.vatRows, payments,
       given: cash ? pay.given : null, change: cash ? pay.given - due : null, tse: null
     };
+    if (S.backfill) { rec.forDay = S.backfill.day; rec.notes.push('Nachtrag für den ' + dDate(bizTs(rec)) + ' (gebucht am ' + dDate(rec.ts) + ')'); }
     await saveReceipt(rec);
     if (typeof afterSale === 'function') await afterSale(rec);
     S.cart = newCart(); S.group = 'root'; S.page = 0;
-    if (S.staff.length) { S.user = null; S.view = 'home'; }
+    if (S.staff.length && !S.backfill) { S.user = null; S.view = 'home'; }
     await render();
     toast('Beleg ' + rec.nr + ' gespeichert' + (rec.change ? ' · Rückgeld ' + fmt(rec.change) : ''), { label: 'Beleg anzeigen', fn: () => showReceipt(rec) });
   } catch (e) {
@@ -581,6 +587,7 @@ async function stornoReceipt(orig) {
     vatRows: orig.vatRows.map((v) => ({ rate: v.rate, net: -v.net, tax: -v.tax, gross: -v.gross })),
     payments: orig.payments.map((p) => ({ method: p.method, amount: -p.amount })), given: null, change: null, tse: null
   };
+  if (orig.forDay) rec.forDay = orig.forDay;
   await saveReceipt(rec);
   orig.stornoBy = rec.nr;
   await DB.put('receipts', orig);
@@ -648,7 +655,7 @@ async function viewSales() {
 }
 function recRow(r, onChange) {
   return h('button', { class: 'row tap', onclick: () => showReceipt(r, onChange) },
-    h('span', { class: 'lbl wide' }, dDate(r.ts) + ' ' + dTime(r.ts)), h('span', { class: 'grow' }, (r.type === 'storno' ? 'Storno ' : 'Verkauf ') + r.nr + (r.stornoBy ? ' (storniert)' : '')),
+    h('span', { class: 'lbl wide' }, dDate(r.ts) + ' ' + dTime(r.ts)), h('span', { class: 'grow' }, (r.type === 'storno' ? 'Storno ' : 'Verkauf ') + r.nr + (r.stornoBy ? ' (storniert)' : '') + (r.forDay ? ' · Nachtrag ' + dDate(bizTs(r)) : '')),
     h('span', { class: 'muted' }, r.payments.map((p) => p.method).join(' + ')), h('strong', { class: 'amt' }, fmt(r.total)), h('span', { class: 'chev' }, '›'));
 }
 

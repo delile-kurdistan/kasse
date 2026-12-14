@@ -60,7 +60,7 @@ async function afterSale() { const p = currentStaff(); if (p) await touchShift(p
 /* ---------- Sterne und Rangfolge (Umsatz der letzten 30 Tage, von Hand überschreibbar) ---------- */
 function staffScores(recs) {
   const from = Date.now() - 30 * 864e5, m = {};
-  for (const r of recs) { if (r.ts < from || !r.staffId) continue; const o = m[r.staffId] || (m[r.staffId] = { rev: 0, count: 0 }); o.rev += r.total; if (r.type === 'sale') o.count++; }
+  for (const r of recs) { if (bizTs(r) < from || !r.staffId) continue; const o = m[r.staffId] || (m[r.staffId] = { rev: 0, count: 0 }); o.rev += r.total; if (r.type === 'sale') o.count++; }
   const top = Math.max(0, ...Object.values(m).map((o) => o.rev));
   const list = S.staff.map((p) => { const o = m[p.id] || { rev: 0, count: 0 }; const auto = top > 0 && o.rev > 0 ? Math.max(1, Math.round(5 * o.rev / top)) : 0; return { id: p.id, rev: o.rev, count: o.count, auto, stars: p.stars || auto }; }).sort((a, b) => b.rev - a.rev);
   const out = {}; list.forEach((x, i) => { x.rank = i + 1; out[x.id] = x; });
@@ -205,7 +205,7 @@ async function staffStatement(p, mode, recs) {
   else { a = new Date(now.getFullYear(), now.getMonth(), 1); b = new Date(now.getFullYear(), now.getMonth() + 1, 1); title = 'Monatsquittung'; period = MN[now.getMonth()] + ' ' + now.getFullYear(); }
   const days = [];
   for (let d = new Date(a); d < b; d = addDays(d, 1)) {
-    const key = dISO(+d), sh = S.shifts.find((x) => x.staffId === p.id && x.day === key), rs = recs.filter((r) => dISO(r.ts) === key);
+    const key = dISO(+d), sh = S.shifts.find((x) => x.staffId === p.id && x.day === key), rs = recs.filter((r) => dISO(bizTs(r)) === key);
     days.push({ d: new Date(d), sh, ms: sh ? shiftMs(sh) : 0, count: rs.filter((r) => r.type === 'sale').length, rev: rs.reduce((x, r) => x + r.total, 0) });
   }
   const tot = days.reduce((t, x) => ({ days: t.days + (x.sh ? 1 : 0), ms: t.ms + x.ms, count: t.count + x.count, rev: t.rev + x.rev }), { days: 0, ms: 0, count: 0, rev: 0 });
@@ -310,6 +310,34 @@ viewAdmin = async function () {
     tabbar('admin'));
 };
 
+/* ---------- Umsatz nachtragen ----------
+   Für Tage, an denen ohne Kasse (z. B. auf dem Tageszettel) kassiert wurde. Der Beleg wird ganz normal mit der
+   echten Uhrzeit gebucht (nichts wird rückdatiert) und kommt in den nächsten Tagesabschluss. Zusätzlich trägt er
+   den nachgetragenen Tag (forDay) und einen Vermerk; Dashboard, Kalender, Rangfolge und Quittungen zählen ihn
+   für diesen Tag und Mitarbeiter. */
+async function viewBackfill() {
+  const B = S.bf || (S.bf = { day: dISO(addDays(new Date(), -1)), staffId: (S.staff[0] || {}).id || '' });
+  const today = dISO(Date.now());
+  const recs = (await DB.all('receipts')).filter((r) => dISO(bizTs(r)) === B.day && (!S.staff.length || r.staffId === B.staffId)).sort((a, b) => a.ts - b.ts);
+  const sum = recs.reduce((t, r) => t + r.total, 0);
+  const who = S.staff.find((p) => p.id === B.staffId);
+  const start = () => {
+    if (!B.day || B.day >= today) { toast('Bitte einen vergangenen Tag wählen'); return; }
+    if (S.staff.length && !who) { toast('Bitte einen Mitarbeiter wählen'); return; }
+    S.backfill = { day: B.day }; S.user = who ? who.id : null; S.cart = newCart(); S.group = 'root'; S.page = 0; go('sale');
+  };
+  return h('div', { class: 'page' },
+    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('dashboard') }, 'Zurück'), h('h2', null, 'Umsatz nachtragen'), h('span')),
+    h('div', { class: 'page-body' },
+      h('div', { class: 'card' },
+        fText('Tag', B.day, (v) => { B.day = v; render(); }, { type: 'date' }),
+        S.staff.length ? fSeg('Mitarbeiter', S.staff.map((p) => ({ v: p.id, l: p.name })), B.staffId, (v) => { B.staffId = v; render(); }) : null),
+      hint('Für Umsätze, die an einem früheren Tag ohne Kasse aufgeschrieben wurden. Danach tippst du jeden Kunden wie gewohnt als eigenen Verkauf ein. Der Beleg bekommt die heutige Uhrzeit und kommt in den nächsten Tagesabschluss; im Dashboard, im Kalender und bei den Quittungen zählt er für den gewählten Tag und Mitarbeiter. Auf dem Beleg steht „Nachtrag für den …".'),
+      h('div', { class: 'sect-title' }, 'SCHON GEBUCHT AM ' + dDate(B.day + 'T12:00:00') + (who ? ' · ' + who.name.toUpperCase() : '') + ' · ' + recs.length + ' BELEGE · ' + fmt(sum)),
+      recs.length ? h('div', { class: 'card' }, recs.map((r) => recRow(r, render))) : h('p', { class: 'empty' }, 'Für diesen Tag ist hier noch nichts gebucht.'),
+      h('button', { class: 'btn big', onclick: start }, icon('play'), 'Weiter zum Nachtragen')));
+}
+
 /* ---------- Dashboard mit Kalender ---------- */
 function barsEl(rows) {
   const top = Math.max(1, ...rows.map((r) => r.v)), best = rows.reduce((a, r, i) => (r.v > rows[a].v ? i : a), 0);
@@ -328,13 +356,13 @@ async function viewDashboard() {
   else if (mode === 'monat') { a = new Date(ref.getFullYear(), ref.getMonth(), 1); b = new Date(ref.getFullYear(), ref.getMonth() + 1, 1); pa = new Date(ref.getFullYear(), ref.getMonth() - 1, 1); title = MN[a.getMonth()] + ' ' + a.getFullYear(); }
   else { a = new Date(ref.getFullYear(), 0, 1); b = new Date(ref.getFullYear() + 1, 0, 1); pa = new Date(ref.getFullYear() - 1, 0, 1); title = String(a.getFullYear()); }
   const step = (n) => { const x = new Date(ref); if (mode === 'tag') x.setDate(x.getDate() + n); else if (mode === 'woche') x.setDate(x.getDate() + 7 * n); else if (mode === 'monat') x.setMonth(x.getMonth() + n, 1); else x.setFullYear(x.getFullYear() + n); D.ref = +x; render(); };
-  const inR = (r, x, y) => r.ts >= +x && r.ts < +y;
+  const inR = (r, x, y) => bizTs(r) >= +x && bizTs(r) < +y;
   const cur = recs.filter((r) => inR(r, a, b)), prev = recs.filter((r) => inR(r, pa, a));
   const sum = (l) => l.reduce((t, r) => t + r.total, 0), cnt = (l) => l.filter((r) => r.type === 'sale').length;
   const rev = sum(cur), prevRev = sum(prev), n = cnt(cur);
   const shifts = S.shifts.filter((s) => s.day >= dISO(+a) && s.day < dISO(+b));
   const delta = prevRev > 0 ? Math.round(100 * (rev - prevRev) / prevRev) : null;
-  const byDay = {}; recs.forEach((r) => { const k = dISO(r.ts); (byDay[k] || (byDay[k] = { rev: 0, n: 0 })); byDay[k].rev += r.total; if (r.type === 'sale') byDay[k].n++; });
+  const byDay = {}; recs.forEach((r) => { const k = dISO(bizTs(r)); (byDay[k] || (byDay[k] = { rev: 0, n: 0 })); byDay[k].rev += r.total; if (r.type === 'sale') byDay[k].n++; });
   const shByDay = {}; S.shifts.forEach((s) => { (shByDay[s.day] || (shByDay[s.day] = [])).push(s); });
   const openDay = (d) => { D.mode = 'tag'; D.ref = +d; render(); };
   const staffDot = (s) => { const p = S.staff.find((x) => x.id === s.staffId) || { name: s.name, color: COLORS[0] }; return avatarEl(p, 'dot'); };
@@ -365,16 +393,17 @@ async function viewDashboard() {
     const months = MN.map((m, i) => { const x = new Date(a.getFullYear(), i, 1), y = new Date(a.getFullYear(), i + 1, 1); const l = recs.filter((r) => inR(r, x, y)); return { label: m.slice(0, 3), v: sum(l), n: cnt(l), on: () => { D.mode = 'monat'; D.ref = +x; render(); }, full: m }; });
     body = [h('div', { class: 'card pad' }, barsEl(months)), h('div', { class: 'year' }, months.map((m) => h('button', { class: 'wday', onclick: m.on }, h('label', null, m.full), h('strong', null, fmt(m.v)), h('small', null, m.n + ' Verkäufe'))))];
   } else {
-    const hours = []; let lo = 24, hi = 0; cur.forEach((r) => { const x = new Date(r.ts).getHours(); lo = Math.min(lo, x); hi = Math.max(hi, x); });
-    if (!cur.length) { lo = 9; hi = 18; } lo = Math.max(0, Math.min(lo, hi - 7)); hi = Math.min(23, Math.max(hi, lo + 7));
-    for (let x = lo; x <= hi; x++) hours.push({ label: pad2(x), v: 0 }); cur.forEach((r) => { hours[new Date(r.ts).getHours() - lo].v += r.total; });
+    const hours = []; let lo = 24, hi = 0; const timed = cur.filter((r) => !r.forDay); timed.forEach((r) => { const x = new Date(r.ts).getHours(); lo = Math.min(lo, x); hi = Math.max(hi, x); });
+    if (!timed.length) { lo = 9; hi = 18; } lo = Math.max(0, Math.min(lo, hi - 7)); hi = Math.min(23, Math.max(hi, lo + 7));
+    for (let x = lo; x <= hi; x++) hours.push({ label: pad2(x), v: 0 }); timed.forEach((r) => { hours[new Date(r.ts).getHours() - lo].v += r.total; });
     const st = {}; cur.forEach((r) => { const k = r.staff || 'Ohne Profil'; (st[k] || (st[k] = { n: 0, rev: 0 })); st[k].rev += r.total; if (r.type === 'sale') st[k].n++; });
     const tr = (c, cls) => h('div', { class: 'trow ' + (cls || '') }, c.map((t, i) => h('span', { class: i ? 'num' : 'grow' }, t)));
     body = [h('div', { class: 'sect-title' }, 'UMSATZ NACH UHRZEIT'), h('div', { class: 'card pad' }, barsEl(hours)),
       h('div', { class: 'sect-title' }, 'ANWESENHEIT'), h('div', { class: 'card' }, tr(['Mitarbeiter', 'Gekommen', 'Gegangen', 'Stunden', 'Umsatz'], 'th'),
         shifts.length ? shifts.map((s) => tr([s.name, dTime(s.in), s.out ? dTime(s.out) : dTime(s.last) + '*', hm(shiftMs(s)), fmt((st[s.name] || { rev: 0 }).rev)])) : h('p', { class: 'empty' }, 'Keine Anmeldung an diesem Tag.')),
       shifts.some((s) => !s.out) ? hint('* kein Feierabend eingetragen: Ende = letzte Aktivität an der Kasse.') : null,
-      h('div', { class: 'sect-title' }, 'BUCHUNGEN'), cur.length ? h('div', { class: 'card' }, cur.slice().sort((x, y) => x.id - y.id).map((r) => recRow(r, render))) : h('p', { class: 'empty' }, 'Keine Verkäufe an diesem Tag.')];
+      h('div', { class: 'sect-title' }, 'BUCHUNGEN'), cur.length ? h('div', { class: 'card' }, cur.slice().sort((x, y) => x.id - y.id).map((r) => recRow(r, render))) : h('p', { class: 'empty' }, 'Keine Verkäufe an diesem Tag.'),
+      +a < +startOfDay(Date.now()) ? h('button', { class: 'btn outline block', onclick: () => { S.bf = { day: dISO(+a), staffId: (S.bf && S.bf.staffId) || (S.staff[0] || {}).id || '' }; go('backfill'); } }, icon('plus'), 'Umsatz für diesen Tag nachtragen') : null];
   }
   const seg = h('div', { class: 'seg small' }, [['tag', 'Tag'], ['woche', 'KW'], ['monat', 'Monat'], ['jahr', 'Jahr']].map(([v, l]) => h('button', { class: mode === v ? 'on' : '', onclick: () => { D.mode = v; render(); } }, l)));
   return h('div', { class: 'page dash' },
@@ -473,7 +502,7 @@ async function showIdle(test) {
     o.classList.add('closing');
     setTimeout(() => {
       o.remove(); armIdle();
-      if (!test && S.ops.idleHome && S.view === 'sale' && !S.cart.items.length && S.staff.length) { S.user = null; go('home'); }
+      if (!test && S.ops.idleHome && S.view === 'sale' && !S.backfill && !S.cart.items.length && S.staff.length) { S.user = null; go('home'); }
     }, 450);
   };
   ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'touchstart', 'touchmove'].forEach((ev) => o.addEventListener(ev, swallow, { passive: false }));
@@ -526,7 +555,7 @@ async function idleSettingsEl() {
       h('button', { class: 'btn block', onclick: () => showIdle(true) }, 'Jetzt ansehen (Vorschau)')] : hint('Der Bildschirmschoner ist ausgeschaltet. Der Bildschirm bleibt dann so lange an, wie es am iPad unter Einstellungen › Anzeige & Helligkeit › Automatische Sperre eingestellt ist.'));
 }
 
-window.EXTRA_VIEWS = { profile: viewProfile, dashboard: viewDashboard, help: viewHelp, approvals: viewApprovals };
+window.EXTRA_VIEWS = { backfill: viewBackfill, profile: viewProfile, dashboard: viewDashboard, help: viewHelp, approvals: viewApprovals };
 
 /* ---------- Startseiten-Designs ---------- */
 const THEMES = [
