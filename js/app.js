@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.9.2';
+const APP_VERSION = '1.9.3';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -915,20 +915,64 @@ function summarize(recs) {
   s.net = s.vatRows.reduce((a, v) => a + v.net, 0); s.tax = s.vatRows.reduce((a, v) => a + v.tax, 0);
   return s;
 }
+/* Offene Belege nach Kalendertag (Ortszeit des Geräts) gruppieren, ältester Tag zuerst. */
+const dayKey = (ts) => { const d = new Date(ts); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); };
+function openDays(recs) {
+  const g = {};
+  for (const r of recs) { const k = dayKey(r.ts); (g[k] || (g[k] = [])).push(r); }
+  return Object.keys(g).sort().map((k) => ({ key: k, recs: g[k], ts: Math.min(...g[k].map((r) => r.ts)), total: g[k].reduce((a, r) => a + r.total, 0) }));
+}
+/* Schließt genau einen Kalendertag ab. Jeder Tag bekommt seinen eigenen Abschluss mit eigener Nummer. */
+async function closeOneDay(key, auto) {
+  return DB.closeDay((n, recs) => recs.length ? { id: n, nr: n, ts: Date.now(), dateTs: Math.min(...recs.map((r) => r.ts)), day: key, auto: !!auto, kasse: S.register.kasseId, count: recs.length, total: recs.reduce((a, r) => a + r.total, 0) } : null,
+    (all) => all.filter((r) => dayKey(r.ts) === key));
+}
+const canClose = () => !(typeof Sync !== 'undefined' && Sync.isMember());
+
+/* Automatischer Tagesabschluss: Jeder vergangene Tag mit offenen Verkäufen wird einzeln abgeschlossen.
+   Läuft um Mitternacht, falls die Kasse offen ist, und sonst beim nächsten Öffnen für jeden verpassten Tag.
+   Nur an der Hauptkasse bzw. an einer Kasse ohne Geräte-Abgleich. */
+let autoCloseBusy = false, autoCloseDay = '', appReady = false;
+async function autoClose(force) {
+  const today = dayKey(Date.now());
+  if (!appReady || !S.register || autoCloseBusy || !canClose() || (!force && autoCloseDay === today)) return 0;
+  autoCloseBusy = true;
+  let done = [];
+  try {
+    // Hauptkasse: vorher den Geräte-Abgleich laufen lassen, damit Verkäufe anderer Geräte vom Vortag mit in den Abschluss kommen.
+    if (typeof Sync !== 'undefined' && Sync.isMain()) { try { await Sync.run(); } catch (e) { /* Abschluss trotzdem */ } }
+    const days = openDays(await DB.byIndex('receipts', 'closingId', 0)).filter((d) => d.key < today);
+    for (const d of days) { const c = await closeOneDay(d.key, true); if (c) done.push(c); }
+    autoCloseDay = today;
+  } catch (e) { console.error('Automatischer Tagesabschluss fehlgeschlagen', e); }
+  autoCloseBusy = false;
+  if (done.length) {
+    if (typeof Cloud !== 'undefined') Cloud.dirty();
+    toast(done.length === 1 ? 'Tag ' + dDate(done[0].dateTs) + ' automatisch abgeschlossen (Nr. ' + done[0].nr + ')' : done.length + ' Tage automatisch abgeschlossen (Nr. ' + done[0].nr + '–' + done[done.length - 1].nr + ')');
+    if (['admin', 'reports', 'sales', 'dashboard'].includes(S.view) && !$('#modals').children.length) render();
+  }
+  return done.length;
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) autoClose(true); });
+setInterval(() => autoClose(false), 30000);
+
 async function doClosing() {
-  if (typeof Sync !== 'undefined' && Sync.isMember()) return info('Nur an der Hauptkasse', 'Tagesabschlüsse werden an der Hauptkasse (iPad im Laden) gemacht. Sie erscheinen danach automatisch auf diesem Gerät.');
-  const open = await DB.byIndex('receipts', 'closingId', 0);
-  if (!open.length) return info('Kein offener Tag', 'Seit dem letzten Tagesabschluss gibt es keine Verkäufe.');
-  const day = Math.min(...open.map((r) => r.ts));
-  const total = open.reduce((a, r) => a + r.total, 0);
-  const ok = await ask('Soll der Tag ' + dDate(day) + ' abgeschlossen werden?', open.length + ' Vorgänge · Summe ' + fmt(total) + (S.parked.length ? '\n\nAchtung: ' + S.parked.length + ' geparkte Vorgänge sind noch offen und nicht im Abschluss enthalten.' : ''), [{ label: 'Tag abschließen', value: true, cls: 'strong' }, { label: 'Abbrechen', value: false }]);
+  if (!canClose()) return info('Nur an der Hauptkasse', 'Tagesabschlüsse werden an der Hauptkasse (iPad im Laden) gemacht. Sie erscheinen danach automatisch auf diesem Gerät.');
+  const days = openDays(await DB.byIndex('receipts', 'closingId', 0));
+  if (!days.length) return info('Kein offener Tag', 'Seit dem letzten Tagesabschluss gibt es keine Verkäufe.');
+  const parkNote = S.parked.length ? '\n\nAchtung: ' + S.parked.length + ' geparkte Vorgänge sind noch offen und nicht im Abschluss enthalten.' : '';
+  const ok = days.length === 1
+    ? await ask('Soll der Tag ' + dDate(days[0].ts) + ' abgeschlossen werden?', days[0].recs.length + ' Vorgänge · Summe ' + fmt(days[0].total) + parkNote, [{ label: 'Tag abschließen', value: true, cls: 'strong' }, { label: 'Abbrechen', value: false }])
+    : await ask(days.length + ' Tage sind noch offen', 'Jeder Tag wird einzeln mit eigener Nummer abgeschlossen:\n\n' + days.map((d) => dDate(d.ts) + ': ' + d.recs.length + ' Vorgänge · ' + fmt(d.total)).join('\n') + parkNote, [{ label: days.length + ' Tage einzeln abschließen', value: true, cls: 'strong' }, { label: 'Abbrechen', value: false }]);
   if (!ok) return;
-  const closing = await DB.closeDay((n, recs) => recs.length ? { id: n, nr: n, ts: Date.now(), dateTs: Math.min(...recs.map((r) => r.ts)), kasse: S.register.kasseId, count: recs.length, total: recs.reduce((a, r) => a + r.total, 0) } : null);
-  if (!closing) return info('Kein offener Tag', 'Es gab nichts abzuschließen.');
+  const done = [];
+  for (const d of days) { const c = await closeOneDay(d.key, false); if (c) done.push(c); }
+  if (!done.length) return info('Kein offener Tag', 'Es gab nichts abzuschließen.');
+  const closing = done[done.length - 1];
   if (typeof Cloud !== 'undefined') Cloud.dirty();
   S.repMode = 'tag'; S.repSel = 'c' + closing.id; S.autoShare = !!S.ops.autoPdf;
   await go('reports');
-  toast('Tagesabschluss ' + closing.nr + ' erstellt');
+  toast(done.length === 1 ? 'Tagesabschluss ' + closing.nr + ' erstellt' : done.length + ' Tagesabschlüsse erstellt (Nr. ' + done[0].nr + '–' + closing.nr + ')');
 }
 async function viewReports() {
   const recs = await DB.all('receipts');
@@ -937,7 +981,7 @@ async function viewReports() {
   if (S.repMode === 'tag') {
     const open = recs.filter((r) => !r.closingId);
     if (open.length) entries.push({ key: 'open', label: dDate(Math.min(...open.map((r) => r.ts))), right: 'offen', rep: { typ: 'Offen', title: 'Zwischenstand ' + dDate(Math.min(...open.map((r) => r.ts))), file: 'Zwischenstand_' + dDate(Date.now()), recs: open } });
-    for (const c of closings) entries.push({ key: 'c' + c.id, label: dDate(c.dateTs), right: String(c.nr), rep: { typ: 'Tagesabschluss', nr: c.nr, closedAt: c.ts, title: 'Tagesabschluss ' + dDate(c.dateTs), file: 'Tagesabschluss_' + dDate(c.dateTs) + '_Nr' + c.nr, recs: recs.filter((r) => r.closingId === c.id) } });
+    for (const c of closings) entries.push({ key: 'c' + c.id, label: dDate(c.dateTs), right: String(c.nr), rep: { typ: 'Tagesabschluss', nr: c.nr, closedAt: c.ts, auto: !!c.auto, title: 'Tagesabschluss ' + dDate(c.dateTs), file: 'Tagesabschluss_' + dDate(c.dateTs) + '_Nr' + c.nr, recs: recs.filter((r) => r.closingId === c.id) } });
   } else {
     const mode = S.repMode;
     const isoWeek = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7)); const y = d.getFullYear(); const w1 = new Date(y, 0, 4); return y + '-' + pad2(1 + Math.round(((d - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7)); };
@@ -973,7 +1017,7 @@ function reportEl(rep, forPrint) {
   const kv = (a, b) => h('div', { class: 'row' }, h('span', { class: 'grow' }, a), h('span', { class: 'muted' }, b));
   const tr = (cells, cls) => h('div', { class: 'trow ' + (cls || '') }, cells.map((c, i) => h('span', { class: i ? 'num' : 'grow' }, c)));
   return h('div', { class: 'report' },
-    h('div', { class: 'card' }, kv('Typ', rep.typ), rep.nr != null && kv('Tagesabschluss-Nr.', String(rep.nr)), rep.closedAt && kv('Abgeschlossen am', dDate(rep.closedAt) + ' ' + dTime(rep.closedAt)),
+    h('div', { class: 'card' }, kv('Typ', rep.typ), rep.nr != null && kv('Tagesabschluss-Nr.', String(rep.nr)), rep.closedAt && kv('Abgeschlossen am', dDate(rep.closedAt) + ' ' + dTime(rep.closedAt) + (rep.auto ? ' (automatisch)' : '')),
       kv('Zeitraum', s.count ? dDate(s.from) + ' ' + dTime(s.from) + ' – ' + dDate(s.to) + ' ' + dTime(s.to) : '–'),
       kv('Vorgänge gesamt', String(s.count)), kv('davon Stornos', String(s.stornos)), kv('Erste Belegnummer', s.first), kv('Letzte Belegnummer', s.last),
       kv('Gewährte Rabatte', fmt(s.discounts)), kv('Belege ohne TSE-Signatur', String(s.unsigned))),
@@ -1344,6 +1388,8 @@ async function boot() {
     await loadState();
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
     await render();
+    appReady = true;
+    setTimeout(() => autoClose(true), 1500);
   } catch (e) {
     console.error(e);
     $('#app').replaceChildren(h('div', { class: 'boot' }, 'Die Kasse konnte nicht gestartet werden: ' + (e.message || e)));
