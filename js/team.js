@@ -334,7 +334,7 @@ async function viewBackfill() {
     go('sale');
   };
   return h('div', { class: 'page' },
-    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('dashboard') }, 'Zurück'), h('h2', null, 'Umsatz nachtragen'), h('span')),
+    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('dashboard') }, 'Zurück'), h('h2', null, 'Umsatz nachtragen'), h('button', { class: 'link strong', onclick: () => go('bfimport') }, 'Tageszettel-Liste')),
     h('div', { class: 'page-body' },
       h('div', { class: 'card' },
         fText('Tag', B.day, (v) => { B.day = v; render(); }, { type: 'date' }),
@@ -346,6 +346,110 @@ async function viewBackfill() {
       h('div', { class: 'sect-title' }, 'SCHON GEBUCHT AM ' + dDate(B.day + 'T12:00:00') + ' (ALLE MITARBEITER) · ' + recs.length + ' BELEGE · ' + fmt(sum)),
       recs.length ? h('div', { class: 'card' }, recs.map((r) => recRow(r, render))) : h('p', { class: 'empty' }, 'Für diesen Tag ist hier noch nichts gebucht.'),
       hint('Einzelne Kunden: wie gewohnt jeden Kunden als eigenen Verkauf eintippen. Tagessumme: wenn nur die Abendzählung bekannt ist; sie wird als ein Posten „Tagesumsatz ohne Aufschlüsselung“ (19 %) mit Vermerk gebucht, Mitarbeiter dann auf „Unbekannt“. Jeder Nachtrag bekommt die heutige Uhrzeit, kommt in den Tagesabschluss von heute und zählt im Dashboard für den gewählten Tag.')));
+}
+
+/* ---------- Tageszettel-Liste übernehmen ----------
+   Mehrere Tageszettel auf einmal nachtragen. Format (eine Zeile je Tag und Mitarbeiter):
+     27 = Herren Haarschnitt + Bart - 2 € Rabatt      (Legende: Betrag = Produkte, Rabatt)
+     01.12.2026 | Name | 17 17 12                        (jeder Betrag = ein Kunde = ein Beleg)
+     01.12.2026 | Produkte | 2,00                       (Produkte/Getränke ohne Mitarbeiter)
+     01.12.2026 | Tagessumme | 100                      (nur Tagessumme bekannt)
+   Beträge ohne Legende werden als „Leistung laut Tageszettel“ (19 %) gebucht. Tage, an denen für denselben
+   Mitarbeiter schon etwas gebucht ist, werden übersprungen (antippen = trotzdem buchen). */
+const bfNorm = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9äöüß€]+/g, '');
+const bfCents = (t) => { const m = String(t).trim().replace(/€/g, '').replace(',', '.'); return /^\d+(\.\d{1,2})?$/.test(m) ? Math.round(parseFloat(m) * 100) : NaN; };
+function bfRecipe(text) {
+  // „Herren Haarschnitt + Bart - 2 € Rabatt“ → Warenkorb; null wenn ein Name nicht gefunden wird
+  const cart = newCart(); let missing = [];
+  const parts = (' + ' + text).split(/\s([+-])\s/).slice(1);
+  for (let i = 0; i < parts.length; i += 2) {
+    const sign = parts[i], name = parts[i + 1].trim();
+    if (sign === '+') { const p = S.products.find((x) => bfNorm(x.name) === bfNorm(name) || (x.bon && bfNorm(x.bon) === bfNorm(name))); if (!p) { missing.push(name); continue; } cart.items.push({ pid: p.id, name: p.bon || p.name, price: p.price, vat: p.vat, qty: 1, disc: null }); }
+    else { const d = S.discounts.find((x) => bfNorm(x.name) === bfNorm(name) || (x.bon && bfNorm(x.bon) === bfNorm(name))); if (!d || d.type === 'ask') { missing.push(name); continue; } const disc = { name: d.bon || d.name, type: d.type, value: d.value }; if (d.single && cart.items.length) cart.items[0].disc = disc; else cart.saleDisc = disc; }
+  }
+  return { cart, missing };
+}
+function bfParse(text) {
+  const legend = {}, groups = [], errors = [];
+  const today = dISO(Date.now());
+  String(text || '').split(/\n/).forEach((raw, n) => {
+    const line = raw.replace(/#.*$/, '').trim(); if (!line) return;
+    let m = line.match(/^(\d+(?:[.,]\d{1,2})?)\s*€?\s*=\s*(.+)$/);
+    if (m) { legend[bfCents(m[1])] = m[2].trim(); return; }
+    const cols = line.split('|').map((x) => x.trim());
+    m = cols[0] && cols[0].match(/^(\d{1,2})\.(\d{1,2})\.(\d{2,4})$/);
+    if (cols.length !== 3 || !m) { errors.push('Zeile ' + (n + 1) + ' nicht verstanden: ' + line); return; }
+    const y = m[3].length === 2 ? '20' + m[3] : m[3], day = y + '-' + pad2(+m[2]) + '-' + pad2(+m[1]);
+    if (day >= today) { errors.push('Zeile ' + (n + 1) + ': ' + cols[0] + ' liegt nicht in der Vergangenheit.'); return; }
+    const who = bfNorm(cols[1]);
+    const kind = who === 'tagessumme' ? 'lump' : (who === 'produkte' || who === 'getränke' || who === 'produktegetränke') ? 'prod' : who === 'unbekannt' ? 'unknown' : 'staff';
+    const staff = kind === 'staff' ? S.staff.find((p) => bfNorm(p.name) === who) : null;
+    if (kind === 'staff' && !staff) { errors.push('Zeile ' + (n + 1) + ': Mitarbeiter „' + cols[1] + '“ gibt es in der Kasse nicht.'); return; }
+    const amounts = cols[2].split(/\s+/).filter(Boolean).map(bfCents);
+    if (!amounts.length || amounts.some((a) => !(a > 0))) { errors.push('Zeile ' + (n + 1) + ': Beträge nicht lesbar: ' + cols[2]); return; }
+    groups.push({ day, kind, staffId: staff ? staff.id : '', staffName: staff ? staff.name : kind === 'prod' ? 'Produkte/Getränke' : kind === 'lump' ? 'Tagessumme' : 'Unbekannt', amounts });
+  });
+  // Belege vorbereiten
+  for (const g of groups) {
+    g.carts = g.amounts.map((a) => {
+      let label = '';
+      if (g.kind === 'lump') { const c = newCart(); c.items.push({ pid: '', name: 'Tagesumsatz ohne Aufschlüsselung', price: a, vat: 19, qty: 1, disc: null }); c.notes.push('Tagessumme laut Abendzählung, keine Einzelbelege'); return { cart: c, a, label: 'Tagessumme' }; }
+      if (g.kind !== 'prod' && legend[a]) {
+        const r = bfRecipe(legend[a]);
+        if (!r.missing.length && r.cart.items.length && r.cart.items.every((i) => i.price != null) && calcCart(r.cart).total === a) return { cart: r.cart, a, label: legend[a] };
+        label = 'Legende passt nicht (' + (r.missing.length ? 'nicht gefunden: ' + r.missing.join(', ') : 'Summe ≠ ' + fmt(a)) + ')';
+      }
+      const c = newCart(); c.items.push({ pid: '', name: g.kind === 'prod' ? 'Produkte/Getränke laut Tageszettel' : 'Leistung laut Tageszettel', price: a, vat: 19, qty: 1, disc: null });
+      return { cart: c, a, label: label || (g.kind === 'prod' ? 'Produkt/Getränk' : 'ohne Zuordnung'), generic: true };
+    });
+    g.sum = g.amounts.reduce((t, a) => t + a, 0);
+  }
+  return { legend, groups, errors };
+}
+async function viewBfImport() {
+  const kv = (x, y) => h('div', { class: 'row' }, h('span', { class: 'grow' }, x), h('span', { class: 'muted' }, y));
+  const I = S.bfi || (S.bfi = { text: '', force: {} });
+  const P = bfParse(I.text);
+  const recs = await DB.all('receipts');
+  P.groups.forEach((g, i) => {
+    g.key = g.day + '|' + g.kind + '|' + g.staffId;
+    g.existing = recs.filter((r) => dISO(bizTs(r)) === g.day && (g.kind === 'staff' ? r.staffId === g.staffId : g.kind === 'lump' || !r.staffId)).length;
+    g.on = !g.existing || !!I.force[g.key];
+  });
+  const todo = P.groups.filter((g) => g.on), nRec = todo.reduce((t, g) => t + g.amounts.length, 0), total = todo.reduce((t, g) => t + g.sum, 0);
+  const book = async () => {
+    if (P.errors.length) { info('Bitte erst korrigieren', P.errors.join('\n')); return; }
+    if (!nRec) { toast('Nichts zu buchen'); return; }
+    if (!await ask('Tageszettel buchen?', nRec + ' Belege über zusammen ' + fmt(total) + ' werden als Nachtrag gebucht (Zahlart Bar, heutige Uhrzeit, Vermerk „Nachtrag laut Tageszettel“).', [{ label: 'Jetzt buchen', value: true, cls: 'strong' }, { label: 'Abbrechen', value: false }])) return;
+    let done = 0;
+    try {
+      for (const g of todo) for (const x of g.carts) {
+        const c = calcCart(x.cart);
+        const rec = { ts: Date.now(), type: 'sale', kasse: S.register.kasseId, closingId: 0, staffId: g.staffId, staff: g.kind === 'staff' ? g.staffName : '',
+          lines: c.lines.map((l) => ({ pid: l.pid, name: l.name, qty: l.qty, price: l.price, vat: l.vat, base: l.base, discount: l.discount, discName: l.disc ? l.disc.name : '', saleShare: l.saleShare, gross: l.gross })),
+          saleDisc: x.cart.saleDisc ? { name: x.cart.saleDisc.name, amount: c.saleDiscount } : null,
+          notes: x.cart.notes.concat(['Nachtrag laut Tageszettel', 'Nachtrag für den ' + dDate(g.day + 'T12:00:00') + ' (gebucht am ' + dDate(Date.now()) + ')']),
+          total: c.total, vatRows: c.vatRows, payments: [{ method: 'Bar', amount: c.total }], given: null, change: null, tse: null, forDay: g.day };
+        await saveReceipt(rec); done++;
+      }
+    } catch (e) { info('Fehler beim Buchen', done + ' von ' + nRec + ' Belegen wurden gebucht, dann trat ein Fehler auf: ' + (e.message || e) + '\n\nBitte NICHT einfach nochmal buchen: Die schon gebuchten Tage werden beim nächsten Prüfen als „schon gebucht“ angezeigt und übersprungen.'); render(); return; }
+    I.force = {}; toast(done + ' Belege nachgetragen · ' + fmt(total)); render();
+  };
+  const ta = h('textarea', { class: 'bfi-text', rows: 7, placeholder: 'Liste hier einfügen', value: I.text });
+  ta.addEventListener('change', () => { I.text = ta.value; render(); });
+  const legendRows = Object.keys(P.legend).map(Number).sort((a, b) => b - a).map((a) => { const r = bfRecipe(P.legend[a]); const ok = !r.missing.length && r.cart.items.every((i) => i.price != null) && calcCart(r.cart).total === a; return kv(fmt(a) + ' = ' + P.legend[a], ok ? '✓' : '✗ ' + (r.missing.length ? 'nicht gefunden: ' + r.missing.join(', ') : 'Summe passt nicht')); });
+  return h('div', { class: 'page' },
+    h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('backfill') }, 'Zurück'), h('h2', null, 'Tageszettel-Liste übernehmen'),
+      h('button', { class: 'link strong', onclick: book }, nRec ? nRec + ' Belege buchen · ' + fmt(total) : 'Buchen')),
+    h('div', { class: 'page-body' },
+      h('div', { class: 'card' }, h('div', { class: 'row' }, ta)),
+      P.errors.length ? h('div', { class: 'card pad bfi-err' }, P.errors.map((e) => h('div', null, e))) : null,
+      P.groups.length ? [h('div', { class: 'sect-title' }, 'VORSCHAU · ANTIPPEN = TAG AUSLASSEN / TROTZDEM BUCHEN'),
+        h('div', { class: 'card' }, P.groups.map((g) => h('button', { class: 'row tap' + (g.on ? '' : ' bfi-off'), onclick: () => { if (g.existing) I.force[g.key] = !I.force[g.key]; else I.force[g.key] = false; render(); } },
+          h('span', { class: 'lbl wide' }, dDate(g.day + 'T12:00:00')), h('span', { class: 'grow' }, g.staffName + ' · ' + g.amounts.length + (g.amounts.length === 1 ? ' Posten' : ' Posten') + (g.carts.some((x) => x.generic) ? ' · ' + g.carts.filter((x) => x.generic).length + ' ohne Zuordnung' : '')),
+          h('span', { class: 'muted' }, g.existing ? (g.on ? 'schon ' + g.existing + ' gebucht · trotzdem' : 'schon ' + g.existing + ' gebucht · wird übersprungen') : ''), h('strong', { class: 'amt' }, fmt(g.sum)))))] : null,
+      legendRows.length ? [h('div', { class: 'sect-title' }, 'LEGENDE'), h('div', { class: 'card' }, legendRows)] : null,
+      hint('Jede Zahl ist ein Kunde und wird ein eigener Beleg (Zahlart Bar, heutige Uhrzeit, kommt in den heutigen Tagesabschluss, zählt im Dashboard beim Tag und Mitarbeiter). Beträge ohne Legende werden als „Leistung laut Tageszettel“ mit 19 % gebucht.')));
 }
 
 /* ---------- Dashboard mit Kalender ---------- */
@@ -567,7 +671,7 @@ async function idleSettingsEl() {
       h('button', { class: 'btn block', onclick: () => showIdle(true) }, 'Jetzt ansehen (Vorschau)')] : hint('Der Bildschirmschoner ist ausgeschaltet. Der Bildschirm bleibt dann so lange an, wie es am iPad unter Einstellungen › Anzeige & Helligkeit › Automatische Sperre eingestellt ist.'));
 }
 
-window.EXTRA_VIEWS = { backfill: viewBackfill, profile: viewProfile, dashboard: viewDashboard, help: viewHelp, approvals: viewApprovals };
+window.EXTRA_VIEWS = { backfill: viewBackfill, bfimport: viewBfImport, profile: viewProfile, dashboard: viewDashboard, help: viewHelp, approvals: viewApprovals };
 
 /* ---------- Startseiten-Designs ---------- */
 const THEMES = [
