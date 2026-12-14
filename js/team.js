@@ -120,6 +120,7 @@ async function healthWarnings(recs) {
   const req = S.parked.filter((p) => p.delReq).length;
   if (req) w.push(req + ' Löschanfrage(n) für geparkte Vorgänge warten auf Freigabe (Administration › Freigaben).');
   if (typeof Cloud !== 'undefined') Cloud.warnings().forEach((x) => w.push(x));
+  if (typeof Sync !== 'undefined') Sync.warnings().forEach((x) => w.push(x));
   if (S.saveError) w.push('VORSICHT: Beim Speichern ist ein Fehler aufgetreten: ' + S.saveError);
   return w;
 }
@@ -534,7 +535,8 @@ const THEMES = [
 function tabStatEl() {
   const cl = typeof Cloud !== 'undefined' ? Cloud.state() : {};
   const bad = !DB.demo && cl.connected && cl.lastError;
-  const cloudTxt = DB.demo ? 'Übungsmodus' : cl.connected ? (cl.lastError ? 'Cloud-Sicherung gestört' : 'Cloud-Sicherung aktiv') : 'Cloud-Sicherung aus';
+  const sy = typeof Sync !== 'undefined' ? Sync.state() : {};
+  const cloudTxt = DB.demo ? 'Übungsmodus' : sy.on && sy.role === 'member' ? (sy.lastError ? 'Abgleich gestört' : 'Abgleich aktiv') : (cl.connected ? (cl.lastError ? 'Cloud-Sicherung gestört' : 'Cloud-Sicherung aktiv') : 'Cloud-Sicherung aus') + (sy.on ? (sy.lastError ? ' · Abgleich gestört' : ' · Abgleich aktiv') : '');
   return h('span', { class: 'tab-stat' + (bad ? ' bad' : '') }, h('span', null, h('b'), 'Kasse bereit'), h('span', null, cloudTxt));
 }
 function themeSettingsEl() {
