@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.9.16';
+const APP_VERSION = '1.9.17';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -1366,9 +1366,9 @@ async function viewSettings() {
           if (!await confirmBox('Profil löschen?', '„' + p.name + '“ wird entfernt. Bereits gespeicherte Belege behalten den Namen.', 'Profil löschen', true)) return;
           S.staff = S.staff.filter((x) => x.id !== p.id); await saveStaff(); render();
         } }, 'Profil löschen'))),
-      S.adminFull !== false ? h('div', { class: 'card' }, fSeg('Kunden pro Stern (letzte 7 Tage)', [5, 6, 8, 10, 12].map((n) => ({ v: n, l: String(n) })), S.ops.starStep || 8, async (v) => { S.ops.starStep = v; await DB.setSetting('ops', S.ops); render(); })) : null,
+      S.adminFull !== false ? h('div', { class: 'card' }, fSeg('Kunden pro Stern (im Monat)', [20, 25, 30, 40, 50].map((n) => ({ v: n, l: String(n) })), starStep(), async (v) => { S.ops.starStep = v; await DB.setSetting('ops', S.ops); render(); })) : null,
       h('button', { class: 'btn block', onclick: async () => { S.staff.push({ id: uid(), name: 'Mitarbeiter ' + (S.staff.length + 1), color: COLORS[S.staff.length % COLORS.length], img: '' }); await saveStaff(); render(); } }, 'Mitarbeiterprofil anlegen'),
-      hint('Sterne „Auto“: Jeder Stern muss verdient werden. Gezählt werden die Kunden der letzten 7 Tage, je ' + (S.ops.starStep || 8) + ' Kunden gibt es einen Stern, höchstens 5. Angezeigt werden nur verdiente Sterne. Mit 1 bis 5 legst du sie selbst fest. Sind Profile angelegt, zeigt das Hauptmenü die Profilauswahl. Nach jedem abgeschlossenen Verkauf kehrt die Kasse dorthin zurück. Jeder Beleg merkt sich, wer kassiert hat; die Berichte zeigen den Umsatz je Mitarbeiter. Ohne Profile startet der Verkauf wie bisher über „Verkauf starten“.'));
+      hint('Sterne „Auto“: Jeder Stern muss verdient werden. Gezählt werden die Kunden des laufenden Monats (1. bis Monatsende), je ' + starStep() + ' Kunden gibt es einen Stern, höchstens 5. Angezeigt werden nur verdiente Sterne. Mit 1 bis 5 legst du sie selbst fest. Sind Profile angelegt, zeigt das Hauptmenü die Profilauswahl. Nach jedem abgeschlossenen Verkauf kehrt die Kasse dorthin zurück. Jeder Beleg merkt sich, wer kassiert hat; die Berichte zeigen den Umsatz je Mitarbeiter. Ohne Profile startet der Verkauf wie bisher über „Verkauf starten“.'));
   } else if (S.setTab === 'cloud') {
     detail = await cloudSettingsEl();
   } else if (S.setTab === 'sync') {
