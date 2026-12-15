@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.9.18';
+const APP_VERSION = '1.9.20';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -1017,12 +1017,12 @@ async function viewReports() {
   if (S.repMode === 'tag') {
     const open = recs.filter((r) => !r.closingId && !r.forDay);
     if (open.length) entries.push({ key: 'open', label: dDate(Math.min(...open.map((r) => r.ts))), right: 'offen', rep: { typ: 'Offen', title: 'Zwischenstand ' + dDate(Math.min(...open.map((r) => r.ts))), file: 'Zwischenstand_' + dDate(Date.now()), recs: open } });
-    for (const c of closings) entries.push({ key: 'c' + c.id, label: dDate(c.dateTs), right: String(c.nr), rep: { typ: 'Tagesabschluss', nr: c.nr, closedAt: c.ts, auto: !!c.auto, title: 'Tagesabschluss ' + dDate(c.dateTs), file: 'Tagesabschluss_' + dDate(c.dateTs) + '_Nr' + c.nr, recs: recs.filter((r) => r.closingId === c.id) } });
+    for (const c of closings) entries.push({ key: 'c' + c.id, label: dDate(c.dateTs), right: String(c.nr), rep: { typ: 'Tagesabschluss', nr: c.nr, closedAt: c.ts, auto: !!c.auto, title: 'Tagesabschluss ' + dDate(c.dateTs), file: 'Tagesabschluss_' + dDate(c.dateTs) + '_Nr' + c.nr, recs: recs.filter((r) => r.closingId === c.id && !r.forDay) } });
   } else {
     const mode = S.repMode;
     const isoWeek = (ts) => { const d = new Date(ts); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + 3 - ((d.getDay() + 6) % 7)); const y = d.getFullYear(); const w1 = new Date(y, 0, 4); return y + '-' + pad2(1 + Math.round(((d - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7)); };
     const groups = {};
-    for (const r of recs) { const d = new Date(r.ts); const k = mode === 'jahr' ? String(d.getFullYear()) : mode === 'woche' ? isoWeek(r.ts) : d.getFullYear() + '-' + pad2(d.getMonth() + 1); (groups[k] || (groups[k] = [])).push(r); }
+    for (const r of recs) { const d = new Date(bizTs(r)); const k = mode === 'jahr' ? String(d.getFullYear()) : mode === 'woche' ? isoWeek(bizTs(r)) : d.getFullYear() + '-' + pad2(d.getMonth() + 1); (groups[k] || (groups[k] = [])).push(r); }
     const name = mode === 'jahr' ? 'Jahresübersicht' : mode === 'woche' ? 'Wochenübersicht' : 'Monatsübersicht';
     for (const k of Object.keys(groups).sort().reverse()) {
       const label = mode === 'jahr' ? k : mode === 'woche' ? 'KW ' + k.slice(5) + ' / ' + k.slice(0, 4) : k.slice(5) + '-' + k.slice(0, 4);
@@ -1305,7 +1305,7 @@ async function viewAudit() {
     const rows = [['Belegnummer', 'Datum', 'Uhrzeit', 'Typ', 'Bezug', 'Kasse', 'Tagesabschluss-Nr.', 'Brutto', 'Netto', 'USt.', 'Zahlarten', 'Gegeben', 'Rückgeld', 'Storniert durch', 'TSE signiert', 'TSE-Seriennr.', 'TSE-Transaktion', 'TSE-Signaturzähler', 'TSE-Start', 'TSE-Ende', 'TSE-Prüfwert', 'Notizen']];
     for (const r of pick()) {
       const t = r.tse || {};
-      rows.push([r.nr, dDate(r.ts), dTime(r.ts) + ':' + pad2(new Date(r.ts).getSeconds()), r.type === 'storno' ? 'Storno' : 'Verkauf', r.ref || '', r.kasse, r.closingId || (r.forDay ? 'Nachtrag' : 'offen'), num(r.total), num(r.vatRows.reduce((a, v) => a + v.net, 0)), num(r.vatRows.reduce((a, v) => a + v.tax, 0)),
+      rows.push([r.nr, dDate(r.ts), dTime(r.ts) + ':' + pad2(new Date(r.ts).getSeconds()), r.type === 'storno' ? 'Storno' : 'Verkauf', r.ref || '', r.kasse, r.forDay ? 'Nachtrag' : (r.closingId || 'offen'), num(r.total), num(r.vatRows.reduce((a, v) => a + v.net, 0)), num(r.vatRows.reduce((a, v) => a + v.tax, 0)),
         r.payments.map((p) => p.method + ' ' + num(p.amount)).join(' | '), r.given == null ? '' : num(r.given), r.change == null ? '' : num(r.change), r.stornoBy || '', t.signed ? 'ja' : 'nein', t.serial || '', t.txNumber || '', t.signatureCounter || '', t.start ? new Date(t.start).toISOString() : '', t.end ? new Date(t.end).toISOString() : '', t.signature || '', (r.notes || []).join(' / ')]);
     }
     fileReady(name('Belege') + '.csv', csvBlob(rows));
