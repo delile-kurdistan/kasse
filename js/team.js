@@ -10,7 +10,7 @@ const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); r
 const mondayOf = (d) => { const x = startOfDay(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; };
 function kwOf(d) { const x = startOfDay(d); x.setDate(x.getDate() + 3 - ((x.getDay() + 6) % 7)); const w1 = new Date(x.getFullYear(), 0, 4); return 1 + Math.round(((x - w1) / 864e5 - 3 + ((w1.getDay() + 6) % 7)) / 7); }
 const hm = (ms) => { const m = Math.round(ms / 60000); return Math.floor(m / 60) + ':' + pad2(m % 60); };
-const starsText = (n) => '★★★★★'.slice(0, n) + '☆☆☆☆☆'.slice(0, 5 - n);
+const starsText = (n) => '★★★★★'.slice(0, n); // 1.9.8: nur verdiente Sterne, keine leeren
 const saveParked = () => DB.setSetting('parked', S.parked);
 const saveShifts = () => DB.setSetting('shifts', S.shifts);
 
@@ -57,13 +57,22 @@ async function touchShift(p, login) {
 const shiftMs = (sh) => Math.max(0, (sh.out || sh.last) - sh.in);
 async function afterSale() { const p = currentStaff(); if (p) await touchShift(p, false); }
 
-/* ---------- Sterne und Rangfolge (Umsatz der letzten 30 Tage, von Hand überschreibbar) ---------- */
+/* ---------- Sterne und Rangfolge (1.9.8) ----------
+   Jeder Stern wird verdient: Gezählt werden die Kunden (Verkäufe minus Stornos) der letzten 7 Tage, heute eingeschlossen.
+   Je S.ops.starStep Kunden (Vorgabe 8) gibt es einen Stern, höchstens 5. Rangfolge nach Kunden, bei Gleichstand nach Umsatz.
+   Von Hand gesetzte Sterne (Einstellungen › Mitarbeiter) haben Vorrang. */
+const starStep = () => Math.max(1, (S.ops && S.ops.starStep) || 8);
 function staffScores(recs) {
-  const from = Date.now() - 30 * 864e5, m = {};
-  for (const r of recs) { if (bizTs(r) < from || !r.staffId) continue; const o = m[r.staffId] || (m[r.staffId] = { rev: 0, count: 0 }); o.rev += r.total; if (r.type === 'sale') o.count++; }
-  const top = Math.max(0, ...Object.values(m).map((o) => o.rev));
-  const list = S.staff.map((p) => { const o = m[p.id] || { rev: 0, count: 0 }; const auto = top > 0 && o.rev > 0 ? Math.max(1, Math.round(5 * o.rev / top)) : 0; return { id: p.id, rev: o.rev, count: o.count, auto, stars: p.stars || auto }; }).sort((a, b) => b.rev - a.rev);
-  const out = {}; list.forEach((x, i) => { x.rank = i + 1; out[x.id] = x; });
+  const from = +startOfDay(addDays(new Date(), -6)), m = {};
+  for (const r of recs) {
+    if (bizTs(r) < from || !r.staffId) continue;
+    const o = m[r.staffId] || (m[r.staffId] = { rev: 0, count: 0 });
+    o.rev += r.total; if (r.type === 'sale') o.count++; else if (r.type === 'storno') o.count--;
+  }
+  const step = starStep();
+  const list = S.staff.map((p) => { const o = m[p.id] || { rev: 0, count: 0 }; const count = Math.max(0, o.count); const auto = Math.min(5, Math.floor(count / step)); return { id: p.id, rev: o.rev, count, auto, stars: p.stars || auto, next: auto < 5 ? (auto + 1) * step - count : 0 }; })
+    .sort((a, b) => b.count - a.count || b.rev - a.rev);
+  const out = {}; list.forEach((x, i) => { x.rank = x.count > 0 ? i + 1 : 0; out[x.id] = x; });
   return out;
 }
 
@@ -79,17 +88,64 @@ async function loginStaff(p, target) {
   S.cart = newCart(); S.group = 'root'; S.page = 0;
   go('sale');
 }
+/* ---------- Zugang zur Administration mit zwei Codes (1.9.8) ----------
+   Team-Code (adminPin, kennt das ganze Team): Administration, aber Umsätze, Berichte und Kalender nur der letzten 7 Tage.
+   Inhaber-Code (ownerPin, nur der Chef): alles. Nichts wird gelöscht, ältere Daten sind im Teamzugang nur ausgeblendet.
+   Solange kein Inhaber-Code festgelegt ist, öffnet der Team-Code wie bisher alles. */
+const TEAM_DAYS = 7;
+function teamCutoff() { return S.adminFull ? 0 : +mondayOf(new Date()); } // 1.9.15: Teamzugang = aktuelle Kalenderwoche ab Montag
+const visRecs = (recs) => (S.adminFull ? recs : recs.filter((r) => bizTs(r) >= teamCutoff()));
+const visShifts = () => (S.adminFull ? S.shifts : S.shifts.filter((x) => x.day >= dISO(teamCutoff())));
+async function codeLevel(pin) {
+  const ap = await DB.getSetting('adminPin', ''), op = await DB.getSetting('ownerPin', '');
+  if (op && await pinHash('owner', pin) === op) return 'full';
+  if (ap && await pinHash('admin', pin) === ap) return op ? 'team' : 'full';
+  return '';
+}
 async function openAdmin() {
   let ap = await DB.getSetting('adminPin', '');
   if (!ap) { // Der Admin-Bereich ist immer geschützt: beim ersten Öffnen wird die PIN festgelegt.
     if (!await ask('Admin-PIN festlegen', 'Der Admin-Bereich ist mit einer PIN geschützt (4 bis 8 Ziffern). Lege sie jetzt fest und merke sie dir gut: Ohne diese PIN kommt niemand mehr in die Administration.', [{ label: 'PIN festlegen', value: true, cls: 'strong' }, { label: 'Abbrechen', value: false }])) return;
     ap = await setPinFlow('admin', 'Administration'); if (!ap) return;
     await DB.setSetting('adminPin', ap); toast('Admin-PIN gespeichert');
+    S.adminFull = true;
   } else if (!S.adminOk) {
-    const pin = await pinPad('Admin-PIN'); if (pin == null) return;
-    if (await pinHash('admin', pin) !== ap) { toast('Falsche PIN'); return; }
+    const pin = await pinPad('Code eingeben'); if (pin == null) return;
+    const lvl = await codeLevel(pin);
+    if (!lvl) { toast('Falscher Code'); return; }
+    S.adminFull = lvl === 'full';
   }
   S.adminOk = true; go('admin');
+}
+/* Im Teamzugang nachträglich den Inhaber-Code eingeben (ohne die Administration zu verlassen). */
+async function unlockFull() {
+  if (S.adminFull) return true;
+  const pin = await pinPad('Code eingeben'); if (pin == null) return false;
+  if (await codeLevel(pin) !== 'full') { toast('Das ist nicht der Inhaber-Code'); return false; }
+  S.adminFull = true; toast('Inhaber-Zugang: alle Daten sichtbar'); render(); return true;
+}
+const needFull = (fn) => async () => { if (S.adminFull || await unlockFull()) fn(); };
+function teamBar() { return null; } // 1.9.14: keine sichtbaren Hinweise auf Codes oder eingeschränkten Zugang
+/* Codes festlegen. Team- und Inhaber-Code müssen verschieden sein. */
+async function setCodeFlow(which) {
+  const label = which === 'owner' ? 'Inhaber-Code' : 'Team-Code';
+  const a = await pinPad('Neuer ' + label, '4 bis 8 Ziffern'); if (a == null) return;
+  const b = await pinPad(label + ' wiederholen'); if (b == null) return;
+  if (a !== b) { toast('Die Codes stimmen nicht überein.'); return; }
+  const other = which === 'owner' ? await DB.getSetting('adminPin', '') : await DB.getSetting('ownerPin', '');
+  if (other && await pinHash(which === 'owner' ? 'admin' : 'owner', a) === other) { toast('Team-Code und Inhaber-Code müssen verschieden sein.'); return; }
+  await DB.setSetting(which === 'owner' ? 'ownerPin' : 'adminPin', await pinHash(which === 'owner' ? 'owner' : 'admin', a));
+  toast(label + ' gespeichert'); render();
+}
+async function codesSettingsEl() {
+  const ap = await DB.getSetting('adminPin', ''), op = await DB.getSetting('ownerPin', '');
+  if (!S.adminFull) return h('div', null, h('div', { class: 'card pad center' }, h('p', null, 'Die Zugangscodes kann nur der Inhaber ändern.'), h('button', { class: 'btn', onclick: unlockFull }, 'Inhaber-Code eingeben')));
+  const row = (l, set, fn, sub) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', null, l), h('div', { class: 'muted small' }, sub)), h('span', { class: 'muted' }, set ? 'festgelegt' : 'nicht gesetzt'), h('button', { class: 'link', onclick: fn }, set ? 'Ändern' : 'Festlegen'));
+  return h('div', null,
+    h('div', { class: 'card' },
+      row('Team-Code', ap, () => setCodeFlow('admin'), 'Aktuelle KW'),
+      row('Inhaber-Code', op, () => setCodeFlow('owner'), 'Alles'),
+      op ? h('button', { class: 'row tap danger-text', onclick: async () => { if (await confirmBox('Inhaber-Code entfernen?', 'Dann öffnet der Team-Code wieder alles.', 'Entfernen', true)) { await DB.setSetting('ownerPin', ''); toast('Inhaber-Code entfernt'); render(); } } }, 'Inhaber-Code entfernen') : null));
 }
 
 /* ---------- Systemhinweise ---------- */
@@ -129,26 +185,28 @@ window.addEventListener('unhandledrejection', (e) => { const m = String((e.reaso
 
 /* ---------- Hauptmenü mit Profilauswahl ---------- */
 viewHome = async function () {
-  S.adminOk = false;
+  S.adminOk = false; S.adminFull = false;
   if (browserTab() && !(await DB.getSetting('receiptSeq', 0)) && !sessionStorage.getItem('fmTabOk')) return tabGuardEl();
   const recs = await DB.all('receipts');
   const sc = staffScores(recs), warns = await healthWarnings(recs);
-  const alarm = warns.some((x) => x.startsWith('VORSICHT'));
+  const unseen = unseenWarns(warns).length;
   return h('div', { class: 'home' },
     h('div', { class: 'home-main' },
       holdForAdmin(S.company.logo ? h('img', { class: 'home-logo', src: S.company.logo, alt: '', draggable: false }) : h('div', { class: 'wordmark' }, h('span', null, 'Friseurmobil'), h('b', null, 'Kasse'))),
       S.staff.length ? [
         h('div', { class: 'profiles' }, S.staff.map((p) => h('div', { class: 'profile' },
           h('button', { class: 'pbtn', onclick: () => loginStaff(p) }, avatarEl(p), h('span', { class: 'pname' }, p.name)),
-          h('div', { class: 'stars', title: 'Rang ' + sc[p.id].rank }, starsText(sc[p.id].stars)),
+          h('div', { class: 'stars', title: sc[p.id].rank ? 'Rang ' + sc[p.id].rank : '' }, sc[p.id].rank && sc[p.id].rank <= 3 && S.staff.length > 1 ? h('span', { class: 'medal' }, ['🥇', '🥈', '🥉'][sc[p.id].rank - 1]) : null, starsText(sc[p.id].stars)),
           h('button', { class: 'link small', onclick: () => loginStaff(p, 'profile') }, 'Mein Profil'))))]
         : h('button', { class: 'btn big', onclick: () => { S.user = null; S.group = 'root'; S.page = 0; go('sale'); } }, icon('play'), 'Verkauf starten'),
-      h('button', { class: 'btn outline', onclick: () => go('sales') }, icon('list'), 'Verkäufe vom ' + dShort(Date.now())),
-      warns.length ? h('button', { class: 'warnbtn' + (alarm ? ' alarm' : ''), onclick: () => info('Hinweise', warns.join('\n\n')) }, icon('warn'), warns.length + (warns.length === 1 ? ' Hinweis' : ' Hinweise')) : null),
-    footHidden() ? h('button', { class: 'admin-corner', 'aria-label': 'Administration', onclick: openAdmin }, icon('lock')) : tabbar('home'));
+    ),
+    /* 1.9.9: Unten nur ein dezentes Schloss. Ungelesene Hinweise zeigt ein kleiner roter Punkt mit Zahl;
+       gelesen werden sie unter Administration › Einstellungen › Hinweise und verschwinden dann. */
+    footHidden() ? h('button', { class: 'home-lock', 'aria-label': 'Administration', onclick: openAdmin }, icon('lock'), unseen ? h('i', { class: 'dot' }, String(unseen)) : null) : null,
+    footHidden() ? null : tabbar('home'));
 };
 /* Fußleiste nur an der Hauptkasse ausblenden – weitere Geräte (Laptop) zeigen sie immer.
-   Ist sie ausgeblendet, bleibt oben rechts ein dezentes Schloss für die Administration (mit Admin-PIN);
+   Ist sie ausgeblendet, sitzt unter den Profilen ein dezentes Schloss für die Administration (Team- oder Inhaber-Code);
    bei aktivem geführtem Zugriff wird der Rand des Bildschirms ohnehin gesperrt. */
 function footHidden() { return !!S.ops.hideFoot && !(typeof Sync !== 'undefined' && Sync.isMember()); }
 /* Logo zwei Sekunden festhalten öffnet die Administration (nötig, wenn die Fußleiste ausgeblendet ist) */
@@ -164,7 +222,7 @@ tabbar = function (active) {
   return h('nav', { class: 'tabbar' },
     h('button', { class: active === 'home' ? 'on' : '', onclick: () => go('home') }, icon('play'), 'Verkauf'),
     h('button', { class: 'hermes', 'aria-label': 'Hermes-Hilfe', onclick: () => go('help') }, h('img', { src: 'img/hermes.jpg', alt: 'Hermes-Hilfe' })),
-    h('button', { class: active === 'admin' ? 'on' : '', onclick: openAdmin }, icon('lock'), 'Administration'),
+    h('button', { class: (active === 'admin' ? 'on' : '') + ' tab-admin', onclick: openAdmin }, icon('lock'), 'Administration', S.unseenWarns ? h('i', { class: 'dot' }, String(S.unseenWarns)) : null),
     tabStatEl(),
     h('span', { class: 'tab-ver' }, h('span', null, 'Version ' + APP_VERSION), h('span', null, 'Kasse ' + S.register.kasseId)));
 };
@@ -180,11 +238,12 @@ async function viewProfile() {
   return h('div', { class: 'page' },
     h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => { S.user = null; go('home'); } }, 'Fertig'), h('h2', null, 'Mein Profil'), h('button', { class: 'link strong', onclick: () => { S.cart = newCart(); S.group = 'root'; S.page = 0; go('sale'); } }, 'Zum Verkauf')),
     h('div', { class: 'page-body narrow' },
-      h('div', { class: 'card pad center' }, avatarEl(p, 'lg'), h('h2', { class: 'pname-big' }, p.name), h('div', { class: 'stars big' }, starsText(sc.stars)),
-        h('p', { class: 'muted' }, 'Rang ' + sc.rank + ' von ' + S.staff.length + ' · ' + sc.count + ' Verkäufe · ' + fmt(sc.rev) + ' in den letzten 30 Tagen'),
+      h('div', { class: 'card pad center' }, avatarEl(p, 'lg'), h('h2', { class: 'pname-big' }, p.name), sc.stars ? h('div', { class: 'stars big' }, starsText(sc.stars)) : null,
+        h('p', { class: 'muted' }, (sc.rank ? 'Platz ' + sc.rank + ' von ' + S.staff.length + ' · ' : '') + sc.count + ' Kunden in den letzten 7 Tagen'),
         h('div', { class: 'btnrow' },
           h('button', { class: 'link', onclick: async () => { const d = await pickImage(400); if (d) { p.img = d; await saveStaff(); render(); } } }, 'Profilbild ändern'),
           h('button', { class: 'link', onclick: async () => { const hsh = await setPinFlow(p.id, p.name); if (hsh) { p.pin = hsh; await saveStaff(); toast('PIN gespeichert'); render(); } } }, p.pin ? 'PIN ändern' : 'PIN festlegen'))),
+      myWeekEl(p, recs, sc),
       h('div', { class: 'card' },
         fText('Name', p.name, async (v) => { if (v) { p.name = v; await saveStaff(); render(); } }, { caps: 'words' })),
       h('div', { class: 'sect-title' }, 'ANWESENHEIT HEUTE'),
@@ -220,7 +279,7 @@ async function staffStatement(p, mode, recs) {
   d.text(R, 66, p.name, { size: 13, color: '#d6d6da', align: 'right' });
   d.text(R, 83, period, { size: 9, color: '#9a9a9f', align: 'right' });
   d.text(L, 125, [S.company.name, S.company.street, (S.company.zip + ' ' + S.company.city).trim()].filter(Boolean).join('  ·  '), { size: 8, color: C.mute });
-  const kp = [['ANWESENHEITSTAGE', String(tot.days)], ['STUNDEN', hm(tot.ms)], ['VERKÄUFE', String(tot.count)], ['UMSATZ', fmt(tot.rev)], ['BEWERTUNG', sc.stars + ' von 5 Sternen']];
+  const kp = [['ANWESENHEITSTAGE', String(tot.days)], ['STUNDEN', hm(tot.ms)], ['VERKÄUFE', String(tot.count)], ['UMSATZ', fmt(tot.rev)], ['STERNE', sc.stars ? sc.stars + ' verdient' : 'noch keiner']];
   const kw = (R - L - 32) / 5;
   kp.forEach(([l, v], i) => { const x = L + i * (kw + 8); d.rect(x, 138, kw, 54, C.soft, 7); d.text(x + 10, 155, l, { size: 6.8, color: C.mute }); d.text(x + 10, 178, d.fit(v, 13, kw - 16, true), { size: 13, bold: true, color: C.ink }); });
   let y = 214; const xs = [L + 6, 250, 320, 390, 460, R - 6];
@@ -293,38 +352,41 @@ async function viewApprovals() {
 
 /* ---------- Administration (mit Dashboard und Freigaben) ---------- */
 viewAdmin = async function () {
-  const open = await DB.byIndex('receipts', 'closingId', 0);
+  const open = tillOpen(await DB.byIndex('receipts', 'closingId', 0));
   const day = open.length ? Math.min(...open.map((r) => r.ts)) : Date.now();
   const req = S.parked.filter((p) => p.delReq).length;
+  const warns = await healthWarnings(await DB.all('receipts')), unseen = unseenWarns(warns).length;
   const T = (ic, cls, label, fn, badge) => h('button', { class: 'atile', onclick: fn }, h('span', { class: 'acirc ' + cls }, icon(ic), badge ? h('i', { class: 'abadge' }, String(badge)) : null), h('span', { class: 'albl ' + cls }, label));
   return h('div', { class: 'admin' },
     h('div', { class: 'agrid five' },
-      T('cal', 'c1', 'Dashboard\nKalender', () => { S.dash = S.dash || { mode: 'monat', ref: Date.now() }; go('dashboard'); }),
+      T('cal', 'c1', 'Dashboard\nKalender', () => { S.dash = S.adminFull ? (S.dash || { mode: 'monat', ref: Date.now() }) : { mode: 'woche', ref: Date.now() }; go('dashboard'); }),
       T('grid', 'c1', 'Produkte\nbearbeiten', () => go('products')),
       T('pct', 'c2', 'Rabatte\nbearbeiten', () => go('discounts')),
       T('keys', 'c3', 'Verkaufsansicht\nbearbeiten', () => { S.edGroup = 'root'; S.edPage = 0; S.moving = null; go('layout'); }),
       T('cal', 'c4', dDate(day) + '\nTagesabschluss\ndurchführen', doClosing),
       T('book', 'c5', 'Berichte', () => go('reports')),
       T('lock', 'c5', 'Freigaben', () => go('approvals'), req || (S.parked.length ? S.parked.length : 0)),
-      T('drive', 'c6', 'Sicherung', () => go('backup')),
-      T('shield', 'c7', 'Finanzprüfung', () => go('audit')),
-      T('gear', 'c8', 'Einstellungen', () => go('settings'))),
+      S.adminFull ? T('drive', 'c6', 'Sicherung', () => go('backup')) : null,
+      S.adminFull ? T('shield', 'c7', 'Finanzprüfung', () => go('audit')) : null,
+      T('gear', 'c8', 'Einstellungen' + (unseen ? '\n' + unseen + (unseen === 1 ? ' neuer Hinweis' : ' neue Hinweise') : ''), () => { if (unseen) S.setTab = 'hinweise'; go('settings'); }, unseen)),
+    teamBar(),
     tabbar('admin'));
 };
 
 /* ---------- Umsatz nachtragen ----------
    Für Tage, an denen ohne Kasse (z. B. auf dem Tageszettel) kassiert wurde. Der Beleg wird ganz normal mit der
-   echten Uhrzeit gebucht (nichts wird rückdatiert) und kommt in den nächsten Tagesabschluss. Zusätzlich trägt er
+   echten Uhrzeit gebucht (nichts wird rückdatiert), zählt aber nicht in den Tagesabschluss. Zusätzlich trägt er
    den nachgetragenen Tag (forDay) und einen Vermerk; Dashboard, Kalender, Rangfolge und Quittungen zählen ihn
    für diesen Tag und Mitarbeiter. */
 async function viewBackfill() {
   const B = S.bf || (S.bf = { day: dISO(addDays(new Date(), -1)), staffId: (S.staff[0] || {}).id || '' });
   const today = dISO(Date.now());
-  const recs = (await DB.all('receipts')).filter((r) => dISO(bizTs(r)) === B.day).sort((a, b) => a.ts - b.ts);
+  const recs = visRecs(await DB.all('receipts')).filter((r) => dISO(bizTs(r)) === B.day).sort((a, b) => a.ts - b.ts);
   const sum = recs.reduce((t, r) => t + r.total, 0);
   const who = S.staff.find((p) => p.id === B.staffId);
   const start = (lump) => {
     if (!B.day || B.day >= today) { toast('Bitte einen vergangenen Tag wählen'); return; }
+    if (!S.adminFull && B.day < dISO(teamCutoff())) { toast('Für diesen Tag nicht möglich'); return; }
     if (S.staff.length && B.staffId && !who) { toast('Bitte einen Mitarbeiter wählen'); return; }
     let cents = 0;
     if (lump) { cents = Math.round(parseFloat(String(B.lump || '').replace(/[^0-9,.]/g, '').replace(',', '.')) * 100); if (!(cents > 0)) { toast('Bitte die Tagessumme eingeben'); return; } }
@@ -335,7 +397,7 @@ async function viewBackfill() {
   };
   return h('div', { class: 'page' },
     h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('dashboard') }, 'Zurück'), h('h2', null, 'Umsatz nachtragen'), h('button', { class: 'link strong', onclick: () => go('bfimport') }, 'Tageszettel-Liste')),
-    h('div', { class: 'page-body' },
+    h('div', { class: 'page-body' }, teamBar(),
       h('div', { class: 'card' },
         fText('Tag', B.day, (v) => { B.day = v; render(); }, { type: 'date' }),
         S.staff.length ? fSeg('Mitarbeiter', S.staff.map((p) => ({ v: p.id, l: p.name })).concat([{ v: '', l: 'Unbekannt' }]), B.staffId, (v) => { B.staffId = v; render(); }) : null),
@@ -345,7 +407,7 @@ async function viewBackfill() {
           h('button', { class: 'btn outline', onclick: () => start(true) }, icon('plus'), 'Tagessumme nachtragen'))),
       h('div', { class: 'sect-title' }, 'SCHON GEBUCHT AM ' + dDate(B.day + 'T12:00:00') + ' (ALLE MITARBEITER) · ' + recs.length + ' BELEGE · ' + fmt(sum)),
       recs.length ? h('div', { class: 'card' }, recs.map((r) => recRow(r, render))) : h('p', { class: 'empty' }, 'Für diesen Tag ist hier noch nichts gebucht.'),
-      hint('Einzelne Kunden: wie gewohnt jeden Kunden als eigenen Verkauf eintippen. Tagessumme: wenn nur die Abendzählung bekannt ist; sie wird als ein Posten „Tagesumsatz ohne Aufschlüsselung“ (19 %) mit Vermerk gebucht, Mitarbeiter dann auf „Unbekannt“. Jeder Nachtrag bekommt die heutige Uhrzeit, kommt in den Tagesabschluss von heute und zählt im Dashboard für den gewählten Tag.')));
+      hint('Einzelne Kunden: wie gewohnt jeden Kunden als eigenen Verkauf eintippen. Tagessumme: wenn nur die Abendzählung bekannt ist; sie wird als ein Posten „Tagesumsatz ohne Aufschlüsselung“ (19 %) mit Vermerk gebucht, Mitarbeiter dann auf „Unbekannt“. Jeder Nachtrag bekommt die heutige Uhrzeit, zählt nicht in den Tagesabschluss, aber im Dashboard für den gewählten Tag.')));
 }
 
 /* ---------- Tageszettel-Liste übernehmen ----------
@@ -449,7 +511,7 @@ async function viewBfImport() {
           h('span', { class: 'lbl wide' }, dDate(g.day + 'T12:00:00')), h('span', { class: 'grow' }, g.staffName + ' · ' + g.amounts.length + (g.amounts.length === 1 ? ' Posten' : ' Posten') + (g.carts.some((x) => x.generic) ? ' · ' + g.carts.filter((x) => x.generic).length + ' ohne Zuordnung' : '')),
           h('span', { class: 'muted' }, g.existing ? (g.on ? 'schon ' + g.existing + ' gebucht · trotzdem' : 'schon ' + g.existing + ' gebucht · wird übersprungen') : ''), h('strong', { class: 'amt' }, fmt(g.sum)))))] : null,
       legendRows.length ? [h('div', { class: 'sect-title' }, 'LEGENDE'), h('div', { class: 'card' }, legendRows)] : null,
-      hint('Jede Zahl ist ein Kunde und wird ein eigener Beleg (Zahlart Bar, heutige Uhrzeit, kommt in den heutigen Tagesabschluss, zählt im Dashboard beim Tag und Mitarbeiter). Beträge ohne Legende werden als „Leistung laut Tageszettel“ mit 19 % gebucht.')));
+      hint('Jede Zahl ist ein Kunde und wird ein eigener Beleg (Zahlart Bar, heutige Uhrzeit, zählt nicht in den Tagesabschluss, zählt aber im Dashboard beim Tag und Mitarbeiter). Beträge ohne Legende werden als „Leistung laut Tageszettel“ mit 19 % gebucht.')));
 }
 
 /* ---------- Dashboard mit Kalender ---------- */
@@ -463,7 +525,7 @@ function barsEl(rows) {
 async function viewDashboard() {
   const D = S.dash || (S.dash = { mode: 'monat', ref: Date.now() });
   const ref = new Date(D.ref), mode = D.mode;
-  const recs = await DB.all('receipts');
+  const recs = visRecs(await DB.all('receipts')), SH = visShifts();
   let a, b, pa, title;
   if (mode === 'tag') { a = startOfDay(ref); b = addDays(a, 1); pa = addDays(a, -1); title = WD[(a.getDay() + 6) % 7] + ', ' + dDate(+a); }
   else if (mode === 'woche') { a = mondayOf(ref); b = addDays(a, 7); pa = addDays(a, -7); title = 'KW ' + kwOf(a) + ' · ' + dDate(+a) + ' bis ' + dDate(+addDays(b, -1)); }
@@ -474,10 +536,10 @@ async function viewDashboard() {
   const cur = recs.filter((r) => inR(r, a, b)), prev = recs.filter((r) => inR(r, pa, a));
   const sum = (l) => l.reduce((t, r) => t + r.total, 0), cnt = (l) => l.filter((r) => r.type === 'sale').length;
   const rev = sum(cur), prevRev = sum(prev), n = cnt(cur);
-  const shifts = S.shifts.filter((s) => s.day >= dISO(+a) && s.day < dISO(+b));
+  const shifts = SH.filter((s) => s.day >= dISO(+a) && s.day < dISO(+b));
   const delta = prevRev > 0 ? Math.round(100 * (rev - prevRev) / prevRev) : null;
   const byDay = {}; recs.forEach((r) => { const k = dISO(bizTs(r)); (byDay[k] || (byDay[k] = { rev: 0, n: 0 })); byDay[k].rev += r.total; if (r.type === 'sale') byDay[k].n++; });
-  const shByDay = {}; S.shifts.forEach((s) => { (shByDay[s.day] || (shByDay[s.day] = [])).push(s); });
+  const shByDay = {}; SH.forEach((s) => { (shByDay[s.day] || (shByDay[s.day] = [])).push(s); });
   const openDay = (d) => { D.mode = 'tag'; D.ref = +d; render(); };
   const staffDot = (s) => { const p = S.staff.find((x) => x.id === s.staffId) || { name: s.name, color: COLORS[0] }; return avatarEl(p, 'dot'); };
   const kpi = (l, v, sub) => h('div', { class: 'kpi' }, h('label', null, l), h('strong', null, v), sub && h('small', { class: sub.cls || '' }, sub.t));
@@ -526,7 +588,7 @@ async function viewDashboard() {
       h('div', { class: 'dash-act' },
         mode === 'tag' && +a < +startOfDay(Date.now()) ? h('button', { class: 'link strong', onclick: () => { S.bf = { day: dISO(+a), staffId: (S.bf && S.bf.staffId) || (S.staff[0] || {}).id || '' }; go('backfill'); } }, '+ Nachtragen') : null,
         h('button', { class: 'link', onclick: () => { D.ref = Date.now(); render(); } }, 'Heute'))),
-    h('div', { class: 'page-body' }, kpis, body));
+    h('div', { class: 'page-body' }, teamBar(), kpis, body));
 }
 
 /* ---------- Hermes-Hilfe (vorbereitet) ---------- */
@@ -711,8 +773,8 @@ document.addEventListener('pointerup', () => {
 async function adminPinOk() {
   const ap = await DB.getSetting('adminPin', '');
   if (!ap) return true;
-  const pin = await pinPad('Admin-PIN'); if (pin == null) return false;
-  if (await pinHash('admin', pin) !== ap) { toast('Falsche PIN'); return false; }
+  const pin = await pinPad('Code eingeben'); if (pin == null) return false;
+  if (!await codeLevel(pin)) { toast('Falscher Code'); return false; }
   return true;
 }
 async function demoBegin() {
@@ -764,13 +826,19 @@ function tabGuardEl() {
     h('p', null, h('b', null, 'Bitte Safari schließen und die Kasse über das Symbol „Kasse“ auf dem Home-Bildschirm öffnen.')),
     h('button', { class: 'link', onclick: async () => { if (!await adminPinOk()) return; sessionStorage.setItem('fmTabOk', '1'); render(); } }, 'Trotzdem hier benutzen (Admin-PIN)')));
 }
-function updBackupBar() {
-  const a = typeof Cloud !== 'undefined' && !DB.demo ? Cloud.alarm() : '';
-  let el = $('#bkbar');
-  document.documentElement.classList.toggle('bkwarn', !!a);
-  if (!a) { if (el) el.remove(); return; }
-  if (!el) { el = h('div', { id: 'bkbar', onclick: () => info('Sicherung fehlt', a) }); document.body.append(el); }
-  el.textContent = '⚠ Keine Sicherung seit über 2 Stunden – Internet prüfen (antippen für Details)';
+/* 1.9.9: Kein roter Balken mehr oben. Eine ausgefallene Sicherung erscheint als Hinweis
+   (roter Punkt am Schloss, Administration › Einstellungen › Hinweise). Kommt sie nach einer Erholung wieder, gilt sie als neu. */
+/* Gelesene Hinweise: Schlüssel ohne Ziffern, damit sich ändernde Stundenzahlen nicht als neu zählen.
+   Ist ein Hinweis erledigt (taucht nicht mehr auf), wird er vergessen und meldet sich beim nächsten Mal wieder. */
+const warnKey = (x) => String(x).replace(/[0-9]+/g, '#').slice(0, 160);
+function seenWarnKeys() { try { return JSON.parse(localStorage.getItem('fmSeenWarns') || '[]'); } catch (e) { return []; } }
+function unseenWarns(warns) {
+  const keys = warns.map(warnKey), seen = seenWarnKeys().filter((k) => keys.includes(k));
+  try { localStorage.setItem('fmSeenWarns', JSON.stringify(seen)); } catch (e) { /* egal */ }
+  const out = warns.filter((x) => !seen.includes(warnKey(x)));
+  S.unseenWarns = out.length;
+  return out;
 }
-setInterval(updBackupBar, 30000);
-setTimeout(updBackupBar, 5000);
+function markWarnsSeen(warns) { try { localStorage.setItem('fmSeenWarns', JSON.stringify(warns.map(warnKey))); } catch (e) { /* egal */ } S.unseenWarns = 0; }
+/* Startseite alle 5 Minuten auffrischen, damit ein neuer Hinweis (z. B. Sicherung fehlt) als Punkt erscheint. */
+setInterval(() => { if (S.view === 'home' && !$('#modals').children.length && !document.querySelector('.celebrate')) render(); }, 5 * 60000);
