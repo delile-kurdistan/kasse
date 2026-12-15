@@ -12,7 +12,7 @@ function myWeekEl(p, recs, sc) {
   const prev = WD.map((w, i) => dayStat(addDays(a, i - 7)));
   const sum = (l, upto) => l.slice(0, upto).reduce((t, x) => ({ n: t.n + x.n, rev: t.rev + x.rev }), { n: 0, rev: 0 });
   const cur = sum(days, 7), prevSame = sum(prev, todayIdx + 1);
-  const ms = S.shifts.filter((x) => x.staffId === p.id && x.day >= dISO(+a) && x.day < dISO(+addDays(a, 7))).reduce((t, x) => t + shiftMs(x), 0);
+  const ms = S.shifts.filter((x) => !x.ghost && x.staffId === p.id && x.day >= dISO(+a) && x.day < dISO(+addDays(a, 7))).reduce((t, x) => t + shiftMs(x), 0);
   const top = Math.max(1, ...days.map((x) => x.n));
   const best = days.reduce((b, x) => (x.n > b.n ? x : b), { n: 0 });
   const diff = cur.n - prevSame.n;

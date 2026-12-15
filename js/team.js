@@ -46,16 +46,33 @@ async function setPinFlow(id, label) {
 }
 
 /* ---------- Anwesenheit ---------- */
+/* Anwesenheit: Ein Mitarbeiter gilt erst mit seinem ersten Verkauf des Tages als anwesend. Das bloße Antippen des
+   Profils legt keinen Einsatz an (sonst erscheint jemand durch ein Versehen als anwesend). Alte Einsätze ohne
+   Verkauf sind als ghost markiert und werden nirgends mitgezählt. */
 async function touchShift(p, login) {
   const day = dISO(Date.now()), now = Date.now();
   let sh = S.shifts.find((x) => x.staffId === p.id && x.day === day);
-  if (!sh) { sh = { staffId: p.id, name: p.name, day, in: now, out: null, last: now }; S.shifts.push(sh); }
-  else { sh.last = now; sh.name = p.name; if (login) sh.out = null; }
+  if (login) { if (!sh || sh.ghost) return null; sh.last = now; sh.name = p.name; sh.out = null; }
+  else if (!sh) { sh = { staffId: p.id, name: p.name, day, in: now, out: null, last: now }; S.shifts.push(sh); }
+  else if (sh.ghost) { delete sh.ghost; sh.in = now; sh.last = now; sh.out = null; sh.name = p.name; }
+  else { sh.last = now; sh.name = p.name; }
   await saveShifts();
   return sh;
 }
+/* Einmalig: frühere Einsätze, an deren Tag der Mitarbeiter nichts verkauft hat, ausblenden (nichts wird gelöscht). */
+async function shiftCleanup() {
+  try {
+    if (DB.demo || !canClose() || await DB.getSetting('shift-ghost-1', 0)) return;
+    const recs = await DB.all('receipts'), sold = new Set();
+    recs.forEach((r) => { if (r.type === 'sale' && r.staffId && !r.forDay) sold.add(r.staffId + '|' + dISO(r.ts)); });
+    let n = 0; S.shifts.forEach((x) => { if (!x.ghost && !sold.has(x.staffId + '|' + x.day)) { x.ghost = true; n++; } });
+    if (n) await saveShifts();
+    await DB.setSetting('shift-ghost-1', Date.now());
+    if (n && (S.view === 'dashboard' || S.view === 'home')) render();
+  } catch (e) { console.warn('Anwesenheit bereinigen', e); }
+}
 const shiftMs = (sh) => Math.max(0, (sh.out || sh.last) - sh.in);
-async function afterSale() { const p = currentStaff(); if (p) await touchShift(p, false); }
+async function afterSale(rec) { const p = currentStaff(); if (p && !(rec && rec.forDay)) await touchShift(p, false); } // Nachträge machen niemanden heute anwesend
 
 /* ---------- Sterne und Rangfolge (1.9.8) ----------
    Jeder Stern wird verdient: Gezählt werden die Kunden (Verkäufe minus Stornos) der letzten 7 Tage, heute eingeschlossen.
@@ -95,7 +112,7 @@ async function loginStaff(p, target) {
 const TEAM_DAYS = 7;
 function teamCutoff() { return S.adminFull ? 0 : +mondayOf(new Date()); } // 1.9.15: Teamzugang = aktuelle Kalenderwoche ab Montag
 const visRecs = (recs) => (S.adminFull ? recs : recs.filter((r) => bizTs(r) >= teamCutoff()));
-const visShifts = () => (S.adminFull ? S.shifts : S.shifts.filter((x) => x.day >= dISO(teamCutoff())));
+const visShifts = () => S.shifts.filter((x) => !x.ghost && (S.adminFull || x.day >= dISO(teamCutoff())));
 async function codeLevel(pin) {
   const ap = await DB.getSetting('adminPin', ''), op = await DB.getSetting('ownerPin', '');
   if (op && await pinHash('owner', pin) === op) return 'full';
@@ -232,7 +249,7 @@ async function viewProfile() {
   const p = currentStaff();
   if (!p) { S.view = 'home'; return viewHome(); }
   const recs = await DB.all('receipts'), sc = staffScores(recs)[p.id];
-  const sh = S.shifts.find((x) => x.staffId === p.id && x.day === dISO(Date.now()));
+  const sh = S.shifts.find((x) => !x.ghost && x.staffId === p.id && x.day === dISO(Date.now()));
   const mine = S.parked.filter((x) => x.staffId === p.id);
   const kv = (a, b) => h('div', { class: 'row' }, h('span', { class: 'grow' }, a), h('span', { class: 'muted' }, b));
   return h('div', { class: 'page' },
@@ -266,7 +283,7 @@ async function staffStatement(p, mode, recs) {
   else { a = new Date(now.getFullYear(), now.getMonth(), 1); b = new Date(now.getFullYear(), now.getMonth() + 1, 1); title = 'Monatsquittung'; period = MN[now.getMonth()] + ' ' + now.getFullYear(); }
   const days = [];
   for (let d = new Date(a); d < b; d = addDays(d, 1)) {
-    const key = dISO(+d), sh = S.shifts.find((x) => x.staffId === p.id && x.day === key), rs = recs.filter((r) => dISO(bizTs(r)) === key);
+    const key = dISO(+d), sh = S.shifts.find((x) => !x.ghost && x.staffId === p.id && x.day === key), rs = recs.filter((r) => dISO(bizTs(r)) === key);
     days.push({ d: new Date(d), sh, ms: sh ? shiftMs(sh) : 0, count: rs.filter((r) => r.type === 'sale').length, rev: rs.reduce((x, r) => x + r.total, 0) });
   }
   const tot = days.reduce((t, x) => ({ days: t.days + (x.sh ? 1 : 0), ms: t.ms + x.ms, count: t.count + x.count, rev: t.rev + x.rev }), { days: 0, ms: 0, count: 0, rev: 0 });
