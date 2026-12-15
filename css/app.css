@@ -714,3 +714,5 @@ body.skin .home-lock { color: rgba(255,255,255,.5); }
    (die Designs geben den Profilen eigene Außenabstände, das hob die Zentrierung über margin:auto auf). */
 .home-main::before, .home-main::after { content: ''; flex: 1 0 0; }
 .home-main > :first-child { margin-top: 0; } .home-main > :last-child { margin-bottom: 0; }
+/* 1.9.11: Inhalt optisch etwas über der Mitte: oben ein Teil Luft, unten zwei Teile. */
+.home-main::after { flex-grow: 2; }
