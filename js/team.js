@@ -110,8 +110,7 @@ async function openAdmin() {
     await DB.setSetting('adminPin', ap); toast('Admin-PIN gespeichert');
     S.adminFull = true;
   } else if (!S.adminOk) {
-    const op = await DB.getSetting('ownerPin', '');
-    const pin = await pinPad('Code eingeben', op ? 'Team-Code oder Inhaber-Code' : null); if (pin == null) return;
+    const pin = await pinPad('Code eingeben'); if (pin == null) return;
     const lvl = await codeLevel(pin);
     if (!lvl) { toast('Falscher Code'); return; }
     S.adminFull = lvl === 'full';
@@ -121,7 +120,7 @@ async function openAdmin() {
 /* Im Teamzugang nachträglich den Inhaber-Code eingeben (ohne die Administration zu verlassen). */
 async function unlockFull() {
   if (S.adminFull) return true;
-  const pin = await pinPad('Inhaber-Code', 'Zeigt alle Daten'); if (pin == null) return false;
+  const pin = await pinPad('Code eingeben'); if (pin == null) return false;
   if (await codeLevel(pin) !== 'full') { toast('Das ist nicht der Inhaber-Code'); return false; }
   S.adminFull = true; toast('Inhaber-Zugang: alle Daten sichtbar'); render(); return true;
 }
