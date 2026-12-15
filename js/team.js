@@ -93,7 +93,7 @@ async function loginStaff(p, target) {
    Inhaber-Code (ownerPin, nur der Chef): alles. Nichts wird gelöscht, ältere Daten sind im Teamzugang nur ausgeblendet.
    Solange kein Inhaber-Code festgelegt ist, öffnet der Team-Code wie bisher alles. */
 const TEAM_DAYS = 7;
-function teamCutoff() { return S.adminFull ? 0 : +startOfDay(addDays(new Date(), -(TEAM_DAYS - 1))); }
+function teamCutoff() { return S.adminFull ? 0 : +mondayOf(new Date()); } // 1.9.15: Teamzugang = aktuelle Kalenderwoche ab Montag
 const visRecs = (recs) => (S.adminFull ? recs : recs.filter((r) => bizTs(r) >= teamCutoff()));
 const visShifts = () => (S.adminFull ? S.shifts : S.shifts.filter((x) => x.day >= dISO(teamCutoff())));
 async function codeLevel(pin) {
@@ -143,7 +143,7 @@ async function codesSettingsEl() {
   const row = (l, set, fn, sub) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', null, l), h('div', { class: 'muted small' }, sub)), h('span', { class: 'muted' }, set ? 'festgelegt' : 'nicht gesetzt'), h('button', { class: 'link', onclick: fn }, set ? 'Ändern' : 'Festlegen'));
   return h('div', null,
     h('div', { class: 'card' },
-      row('Team-Code', ap, () => setCodeFlow('admin'), 'Letzte ' + TEAM_DAYS + ' Tage'),
+      row('Team-Code', ap, () => setCodeFlow('admin'), 'Aktuelle KW'),
       row('Inhaber-Code', op, () => setCodeFlow('owner'), 'Alles'),
       op ? h('button', { class: 'row tap danger-text', onclick: async () => { if (await confirmBox('Inhaber-Code entfernen?', 'Dann öffnet der Team-Code wieder alles.', 'Entfernen', true)) { await DB.setSetting('ownerPin', ''); toast('Inhaber-Code entfernt'); render(); } } }, 'Inhaber-Code entfernen') : null));
 }
@@ -359,7 +359,7 @@ viewAdmin = async function () {
   const T = (ic, cls, label, fn, badge) => h('button', { class: 'atile', onclick: fn }, h('span', { class: 'acirc ' + cls }, icon(ic), badge ? h('i', { class: 'abadge' }, String(badge)) : null), h('span', { class: 'albl ' + cls }, label));
   return h('div', { class: 'admin' },
     h('div', { class: 'agrid five' },
-      T('cal', 'c1', 'Dashboard\nKalender', () => { S.dash = S.dash || { mode: 'monat', ref: Date.now() }; go('dashboard'); }),
+      T('cal', 'c1', 'Dashboard\nKalender', () => { S.dash = S.adminFull ? (S.dash || { mode: 'monat', ref: Date.now() }) : { mode: 'woche', ref: Date.now() }; go('dashboard'); }),
       T('grid', 'c1', 'Produkte\nbearbeiten', () => go('products')),
       T('pct', 'c2', 'Rabatte\nbearbeiten', () => go('discounts')),
       T('keys', 'c3', 'Verkaufsansicht\nbearbeiten', () => { S.edGroup = 'root'; S.edPage = 0; S.moving = null; go('layout'); }),
