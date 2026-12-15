@@ -197,7 +197,7 @@ viewHome = async function () {
   if (browserTab() && !(await DB.getSetting('receiptSeq', 0)) && !sessionStorage.getItem('fmTabOk')) return tabGuardEl();
   const recs = await DB.all('receipts');
   const sc = staffScores(recs), warns = await healthWarnings(recs);
-  const alarm = warns.some((x) => x.startsWith('VORSICHT'));
+  const unseen = unseenWarns(warns).length;
   return h('div', { class: 'home' },
     h('div', { class: 'home-main' },
       holdForAdmin(S.company.logo ? h('img', { class: 'home-logo', src: S.company.logo, alt: '', draggable: false }) : h('div', { class: 'wordmark' }, h('span', null, 'Friseurmobil'), h('b', null, 'Kasse'))),
@@ -207,10 +207,10 @@ viewHome = async function () {
           h('div', { class: 'stars', title: sc[p.id].rank ? 'Rang ' + sc[p.id].rank : '' }, sc[p.id].rank && sc[p.id].rank <= 3 && S.staff.length > 1 ? h('span', { class: 'medal' }, ['🥇', '🥈', '🥉'][sc[p.id].rank - 1]) : null, starsText(sc[p.id].stars)),
           h('button', { class: 'link small', onclick: () => loginStaff(p, 'profile') }, 'Mein Profil'))))]
         : h('button', { class: 'btn big', onclick: () => { S.user = null; S.group = 'root'; S.page = 0; go('sale'); } }, icon('play'), 'Verkauf starten'),
-      h('button', { class: 'btn outline', onclick: () => go('sales') }, icon('list'), 'Verkäufe vom ' + dShort(Date.now())),
-      /* 1.9.8: Die Hinweise stehen jetzt unter Administration › Einstellungen › Hinweise. An ihrer Stelle sitzt das Schloss.
-         Bei einem ernsten Problem (VORSICHT) wird es rot; der rote Balken bei fehlender Sicherung bleibt zusätzlich. */
-      footHidden() ? h('button', { class: 'home-lock' + (alarm ? ' alarm' : ''), 'aria-label': 'Administration', onclick: openAdmin }, icon('lock'), alarm ? h('span', null, 'Bitte prüfen') : null) : null),
+    ),
+    /* 1.9.9: Unten nur ein dezentes Schloss. Ungelesene Hinweise zeigt ein kleiner roter Punkt mit Zahl;
+       gelesen werden sie unter Administration › Einstellungen › Hinweise und verschwinden dann. */
+    footHidden() ? h('button', { class: 'home-lock', 'aria-label': 'Administration', onclick: openAdmin }, icon('lock'), unseen ? h('i', { class: 'dot' }, String(unseen)) : null) : null,
     footHidden() ? null : tabbar('home'));
 };
 /* Fußleiste nur an der Hauptkasse ausblenden – weitere Geräte (Laptop) zeigen sie immer.
@@ -230,7 +230,7 @@ tabbar = function (active) {
   return h('nav', { class: 'tabbar' },
     h('button', { class: active === 'home' ? 'on' : '', onclick: () => go('home') }, icon('play'), 'Verkauf'),
     h('button', { class: 'hermes', 'aria-label': 'Hermes-Hilfe', onclick: () => go('help') }, h('img', { src: 'img/hermes.jpg', alt: 'Hermes-Hilfe' })),
-    h('button', { class: active === 'admin' ? 'on' : '', onclick: openAdmin }, icon('lock'), 'Administration'),
+    h('button', { class: (active === 'admin' ? 'on' : '') + ' tab-admin', onclick: openAdmin }, icon('lock'), 'Administration', S.unseenWarns ? h('i', { class: 'dot' }, String(S.unseenWarns)) : null),
     tabStatEl(),
     h('span', { class: 'tab-ver' }, h('span', null, 'Version ' + APP_VERSION), h('span', null, 'Kasse ' + S.register.kasseId)));
 };
@@ -363,7 +363,7 @@ viewAdmin = async function () {
   const open = await DB.byIndex('receipts', 'closingId', 0);
   const day = open.length ? Math.min(...open.map((r) => r.ts)) : Date.now();
   const req = S.parked.filter((p) => p.delReq).length;
-  const warns = await healthWarnings(await DB.all('receipts')), wAlarm = warns.some((x) => x.startsWith('VORSICHT'));
+  const warns = await healthWarnings(await DB.all('receipts')), unseen = unseenWarns(warns).length;
   const T = (ic, cls, label, fn, badge) => h('button', { class: 'atile', onclick: fn }, h('span', { class: 'acirc ' + cls }, icon(ic), badge ? h('i', { class: 'abadge' }, String(badge)) : null), h('span', { class: 'albl ' + cls }, label));
   return h('div', { class: 'admin' },
     h('div', { class: 'agrid five' },
@@ -376,7 +376,7 @@ viewAdmin = async function () {
       T('lock', 'c5', 'Freigaben', () => go('approvals'), req || (S.parked.length ? S.parked.length : 0)),
       T('drive', 'c6', 'Sicherung', needFull(() => go('backup'))),
       T('shield', 'c7', 'Finanzprüfung', needFull(() => go('audit'))),
-      T('gear', 'c8', 'Einstellungen' + (warns.length ? '\n' + warns.length + (warns.length === 1 ? ' Hinweis' : ' Hinweise') : ''), () => { if (warns.length) S.setTab = 'hinweise'; go('settings'); }, warns.length ? (wAlarm ? '!' : warns.length) : 0)),
+      T('gear', 'c8', 'Einstellungen' + (unseen ? '\n' + unseen + (unseen === 1 ? ' neuer Hinweis' : ' neue Hinweise') : ''), () => { if (unseen) S.setTab = 'hinweise'; go('settings'); }, unseen)),
     teamBar(),
     tabbar('admin'));
 };
@@ -730,13 +730,19 @@ function tabGuardEl() {
     h('p', null, h('b', null, 'Bitte Safari schließen und die Kasse über das Symbol „Kasse“ auf dem Home-Bildschirm öffnen.')),
     h('button', { class: 'link', onclick: async () => { if (!await adminPinOk()) return; sessionStorage.setItem('fmTabOk', '1'); render(); } }, 'Trotzdem hier benutzen (Admin-PIN)')));
 }
-function updBackupBar() {
-  const a = typeof Cloud !== 'undefined' && !DB.demo ? Cloud.alarm() : '';
-  let el = $('#bkbar');
-  document.documentElement.classList.toggle('bkwarn', !!a);
-  if (!a) { if (el) el.remove(); return; }
-  if (!el) { el = h('div', { id: 'bkbar', onclick: () => info('Sicherung fehlt', a) }); document.body.append(el); }
-  el.textContent = '⚠ Keine Sicherung seit über 2 Stunden – Internet prüfen (antippen für Details)';
+/* 1.9.9: Kein roter Balken mehr oben (Wunsch Delil). Eine ausgefallene Sicherung erscheint als Hinweis
+   (roter Punkt am Schloss, Administration › Einstellungen › Hinweise). Kommt sie nach einer Erholung wieder, gilt sie als neu. */
+/* Gelesene Hinweise: Schlüssel ohne Ziffern, damit sich ändernde Stundenzahlen nicht als neu zählen.
+   Ist ein Hinweis erledigt (taucht nicht mehr auf), wird er vergessen und meldet sich beim nächsten Mal wieder. */
+const warnKey = (x) => String(x).replace(/[0-9]+/g, '#').slice(0, 160);
+function seenWarnKeys() { try { return JSON.parse(localStorage.getItem('fmSeenWarns') || '[]'); } catch (e) { return []; } }
+function unseenWarns(warns) {
+  const keys = warns.map(warnKey), seen = seenWarnKeys().filter((k) => keys.includes(k));
+  try { localStorage.setItem('fmSeenWarns', JSON.stringify(seen)); } catch (e) { /* egal */ }
+  const out = warns.filter((x) => !seen.includes(warnKey(x)));
+  S.unseenWarns = out.length;
+  return out;
 }
-setInterval(updBackupBar, 30000);
-setTimeout(updBackupBar, 5000);
+function markWarnsSeen(warns) { try { localStorage.setItem('fmSeenWarns', JSON.stringify(warns.map(warnKey))); } catch (e) { /* egal */ } S.unseenWarns = 0; }
+/* Startseite alle 5 Minuten auffrischen, damit ein neuer Hinweis (z. B. Sicherung fehlt) als Punkt erscheint. */
+setInterval(() => { if (S.view === 'home' && !$('#modals').children.length && !document.querySelector('.celebrate')) render(); }, 5 * 60000);
