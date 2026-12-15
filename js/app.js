@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.9.13';
+const APP_VERSION = '1.9.14';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -1325,7 +1325,7 @@ async function viewAudit() {
 /* ---------- Einstellungen ---------- */
 async function viewSettings() {
   const warns = typeof healthWarnings === 'function' ? await healthWarnings(await DB.all('receipts')) : [];
-  const ownerOnly = ['cloud', 'sync', 'kasse']; // im Teamzugang (Team-Code) ausgeblendet
+  const ownerOnly = ['codes', 'cloud', 'sync', 'kasse']; // im Teamzugang (Team-Code) ausgeblendet
   const tabs = [['hinweise', 'Hinweise' + (S.unseenWarns ? ' (' + S.unseenWarns + ' neu)' : '')], ['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['codes', 'Zugangscodes'], ['design', 'Startseite'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['sync', 'Geräte-Abgleich'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['demo', 'Übungsmodus'], ['ueber', 'Über']]
     .filter((t) => S.adminFull !== false || !ownerOnly.includes(t[0]));
   if (!tabs.some((t) => t[0] === S.setTab)) S.setTab = 'hinweise';
@@ -1354,7 +1354,6 @@ async function viewSettings() {
       hint('Diese Angaben erscheinen auf jedem Beleg und auf dem Tagesabschluss. Steuernummer oder USt-IdNr. sind Pflichtangaben auf dem Beleg.'));
   } else if (S.setTab === 'staff') {
     detail = h('div', null,
-      hint('Die Codes für die Administration (Team-Code und Inhaber-Code) stehen unter „Zugangscodes“.'),
       S.staff.map((p) => h('div', { class: 'card' },
         h('div', { class: 'row' }, avatarEl(p, 'sm'), h('div', { class: 'btnrow grow' },
           h('button', { class: 'link', onclick: async () => { const d = await pickImage(400); if (d) { p.img = d; await saveStaff(); render(); } } }, 'Foto wählen'),
@@ -1403,7 +1402,7 @@ async function viewSettings() {
       hint('Bei mehreren aktivierten Zahlungsarten erscheint beim Verkaufsabschluss eine Auswahl. Kartenzahlungen werden nur als Zahlungsart vermerkt; es ist kein Kartenterminal angebunden.'),
       T('Rückgeldberechnung', 'change', 'Nach Abschließen eines Verkaufs wird der erhaltene Betrag eingegeben und das Rückgeld berechnet.'),
       T('Sofortverkauf', 'instant', 'Beim Auswählen eines Produkts wird der Verkauf sofort als Barverkauf abgeschlossen.'),
-      T('Fußleiste auf der Startseite ausblenden', 'hideFoot', 'Für den Betrieb mit geführtem Zugriff: Die Startseite zeigt dann nur Logo und Profile. In die Administration kommst du über das Schloss unten in der Mitte oder indem du das Logo zwei Sekunden festhältst, jeweils mit Team- oder Inhaber-Code. Gekoppelte weitere Geräte (z. B. Laptop) zeigen die Fußleiste immer.'),
+      T('Fußleiste auf der Startseite ausblenden', 'hideFoot', 'Für den Betrieb mit geführtem Zugriff: Die Startseite zeigt dann nur Logo und Profile. In die Administration kommst du über das Schloss unten in der Mitte oder indem du das Logo zwei Sekunden festhältst, jeweils mit Code. Gekoppelte weitere Geräte (z. B. Laptop) zeigen die Fußleiste immer.'),
       h('div', { class: 'card' }, fToggle('Erfolgs-Animation nach jedem Verkauf', o.celebrate !== false, (v) => { o.celebrate = v; saveOps(); }),
         h('button', { class: 'row tap', onclick: () => celebrate({ total: 2500, staff: (S.staff[0] || {}).name || '', staffId: (S.staff[0] || {}).id || '', type: 'sale', demoShow: true }) }, h('span', { class: 'grow' }, 'Animation jetzt ansehen'), h('span', { class: 'chev' }, '›'))),
       hint('Nach jedem abgeschlossenen Verkauf erscheint auf der Startseite kurz eine kleine Erfolgs-Animation (Korbwurf, Jackpot oder Konfetti) mit einem Spruch. Sie verschwindet von selbst nach gut zwei Sekunden oder beim Antippen.'),
