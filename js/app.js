@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.9.6';
+const APP_VERSION = '1.9.8';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -588,6 +588,7 @@ async function checkout() {
     S.cart = newCart(); S.group = 'root'; S.page = 0;
     if (S.staff.length && !S.backfill) { S.user = null; S.view = 'home'; }
     await render();
+    if (S.view === 'home' && typeof celebrate === 'function') celebrate(rec);
     toast('Beleg ' + rec.nr + ' gespeichert' + (rec.change ? ' · Rückgeld ' + fmt(rec.change) : ''), { label: 'Beleg anzeigen', fn: () => showReceipt(rec) });
   } catch (e) {
     console.error(e);
@@ -979,7 +980,7 @@ async function autoClose(force) {
   } catch (e) { console.error('Automatischer Tagesabschluss fehlgeschlagen', e); }
   autoCloseBusy = false;
   if (done.length) {
-    if (typeof Cloud !== 'undefined') Cloud.dirty();
+    if (typeof Cloud !== 'undefined') Cloud.closed(done.map((c) => c.day));
     toast(done.length === 1 ? 'Tag ' + dDate(done[0].dateTs) + ' automatisch abgeschlossen (Nr. ' + done[0].nr + ')' : done.length + ' Tage automatisch abgeschlossen (Nr. ' + done[0].nr + '–' + done[done.length - 1].nr + ')');
     if (['admin', 'reports', 'sales', 'dashboard'].includes(S.view) && !$('#modals').children.length) render();
   }
@@ -1001,14 +1002,15 @@ async function doClosing() {
   for (const d of days) { const c = await closeOneDay(d.key, false); if (c) done.push(c); }
   if (!done.length) return info('Kein offener Tag', 'Es gab nichts abzuschließen.');
   const closing = done[done.length - 1];
-  if (typeof Cloud !== 'undefined') Cloud.dirty();
+  if (typeof Cloud !== 'undefined') Cloud.closed(done.map((c) => c.day));
   S.repMode = 'tag'; S.repSel = 'c' + closing.id; S.autoShare = !!S.ops.autoPdf;
   await go('reports');
   toast(done.length === 1 ? 'Tagesabschluss ' + closing.nr + ' erstellt' : done.length + ' Tagesabschlüsse erstellt (Nr. ' + done[0].nr + '–' + closing.nr + ')');
 }
 async function viewReports() {
-  const recs = await DB.all('receipts');
-  const closings = (await DB.all('closings')).sort((a, b) => b.id - a.id);
+  const recs = typeof visRecs === 'function' ? visRecs(await DB.all('receipts')) : await DB.all('receipts');
+  const cut = typeof teamCutoff === 'function' ? teamCutoff() : 0; // Teamzugang: nur die letzten 7 Tage
+  const closings = (await DB.all('closings')).filter((c) => !cut || c.dateTs >= cut).sort((a, b) => b.id - a.id);
   const entries = [];
   if (S.repMode === 'tag') {
     const open = recs.filter((r) => !r.closingId);
@@ -1322,11 +1324,22 @@ async function viewAudit() {
 
 /* ---------- Einstellungen ---------- */
 async function viewSettings() {
-  const tabs = [['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['design', 'Startseite'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['sync', 'Geräte-Abgleich'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['demo', 'Übungsmodus'], ['ueber', 'Über']];
+  const warns = typeof healthWarnings === 'function' ? await healthWarnings(await DB.all('receipts')) : [];
+  const ownerOnly = ['cloud', 'sync', 'kasse']; // im Teamzugang (Team-Code) ausgeblendet
+  const tabs = [['hinweise', 'Hinweise' + (warns.length ? ' (' + warns.length + ')' : '')], ['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['codes', 'Zugangscodes'], ['design', 'Startseite'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['sync', 'Geräte-Abgleich'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['demo', 'Übungsmodus'], ['ueber', 'Über']]
+    .filter((t) => S.adminFull !== false || !ownerOnly.includes(t[0]));
+  if (!tabs.some((t) => t[0] === S.setTab)) S.setTab = 'hinweise';
   const saveCo = () => DB.setSetting('company', S.company);
   const saveOps = () => DB.setSetting('ops', S.ops);
   let detail, right = null;
-  if (S.setTab === 'demo') detail = demoSettingsEl();
+  if (S.setTab === 'hinweise') {
+    const alarm = warns.some((x) => x.startsWith('VORSICHT'));
+    detail = h('div', null, warns.length
+      ? h('div', { class: 'card' }, warns.map((x) => h('div', { class: 'row warnrow' + (x.startsWith('VORSICHT') ? ' alarm' : '') }, icon('warn'), h('span', { class: 'grow' }, x))))
+      : h('div', { class: 'card pad center' }, h('p', null, 'Alles in Ordnung. Keine Hinweise.')),
+      hint(alarm ? 'Rot markierte Hinweise bitte sofort prüfen. Auf der Startseite ist dann das Schloss rot.' : 'Hier sammelt die Kasse Hinweise zu Sicherung, Speicher und Einrichtung. Bei einem ernsten Problem wird das Schloss auf der Startseite rot.'));
+  } else if (S.setTab === 'codes') detail = await codesSettingsEl();
+  else if (S.setTab === 'demo') detail = demoSettingsEl();
   else if (S.setTab === 'design') detail = themeSettingsEl();
   else if (S.setTab === 'beleg') {
     const c = S.company;
@@ -1338,12 +1351,8 @@ async function viewSettings() {
       h('div', { class: 'card' }, F('Firmenname', 'name'), F('Straße', 'street'), F('PLZ', 'zip', { inputMode: 'numeric' }), F('Ort', 'city'), F('Land', 'country'), F('Steuernummer', 'taxNo'), F('USt-IdNr.', 'vatId', { caps: 'characters' }), F('Kontaktdaten', 'contact', { caps: 'none' }), F('Kopfzeilen', 'header', { multiline: true }), F('Fußzeilen', 'footer', { multiline: true })),
       hint('Diese Angaben erscheinen auf jedem Beleg und auf dem Tagesabschluss. Steuernummer oder USt-IdNr. sind Pflichtangaben auf dem Beleg.'));
   } else if (S.setTab === 'staff') {
-    const adminPin = await DB.getSetting('adminPin', '');
     detail = h('div', null,
-      h('div', { class: 'card' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, 'Admin-PIN für die Administration'), h('span', { class: 'muted' }, adminPin ? 'festgelegt' : 'nicht gesetzt'),
-        h('button', { class: 'link', onclick: async () => { const x = await setPinFlow('admin', 'Administration'); if (x) { await DB.setSetting('adminPin', x); toast('Admin-PIN gespeichert'); render(); } } }, adminPin ? 'Ändern' : 'Festlegen'),
-      )),
-      hint('Die Administration (Dashboard, Freigaben, Berichte, Einstellungen) ist immer mit der Admin-PIN geschützt und wird bei jedem Öffnen abgefragt. PIN gut merken: Ohne sie kommt niemand mehr in die Administration.'),
+      hint('Die Codes für die Administration (Team-Code und Inhaber-Code) stehen unter „Zugangscodes“.'),
       S.staff.map((p) => h('div', { class: 'card' },
         h('div', { class: 'row' }, avatarEl(p, 'sm'), h('div', { class: 'btnrow grow' },
           h('button', { class: 'link', onclick: async () => { const d = await pickImage(400); if (d) { p.img = d; await saveStaff(); render(); } } }, 'Foto wählen'),
@@ -1356,8 +1365,9 @@ async function viewSettings() {
           if (!await confirmBox('Profil löschen?', '„' + p.name + '“ wird entfernt. Bereits gespeicherte Belege behalten den Namen.', 'Profil löschen', true)) return;
           S.staff = S.staff.filter((x) => x.id !== p.id); await saveStaff(); render();
         } }, 'Profil löschen'))),
+      S.adminFull !== false ? h('div', { class: 'card' }, fSeg('Kunden pro Stern (letzte 7 Tage)', [5, 6, 8, 10, 12].map((n) => ({ v: n, l: String(n) })), S.ops.starStep || 8, async (v) => { S.ops.starStep = v; await DB.setSetting('ops', S.ops); render(); })) : null,
       h('button', { class: 'btn block', onclick: async () => { S.staff.push({ id: uid(), name: 'Mitarbeiter ' + (S.staff.length + 1), color: COLORS[S.staff.length % COLORS.length], img: '' }); await saveStaff(); render(); } }, 'Mitarbeiterprofil anlegen'),
-      hint('Sterne „Auto“ richten sich nach dem Umsatz der letzten 30 Tage im Vergleich zum besten Profil; mit 1 bis 5 legst du sie selbst fest. Sind Profile angelegt, zeigt das Hauptmenü die Profilauswahl. Nach jedem abgeschlossenen Verkauf kehrt die Kasse dorthin zurück. Jeder Beleg merkt sich, wer kassiert hat; die Berichte zeigen den Umsatz je Mitarbeiter. Ohne Profile startet der Verkauf wie bisher über „Verkauf starten“.'));
+      hint('Sterne „Auto“: Jeder Stern muss verdient werden. Gezählt werden die Kunden der letzten 7 Tage, je ' + (S.ops.starStep || 8) + ' Kunden gibt es einen Stern, höchstens 5. Angezeigt werden nur verdiente Sterne. Mit 1 bis 5 legst du sie selbst fest. Sind Profile angelegt, zeigt das Hauptmenü die Profilauswahl. Nach jedem abgeschlossenen Verkauf kehrt die Kasse dorthin zurück. Jeder Beleg merkt sich, wer kassiert hat; die Berichte zeigen den Umsatz je Mitarbeiter. Ohne Profile startet der Verkauf wie bisher über „Verkauf starten“.'));
   } else if (S.setTab === 'cloud') {
     detail = await cloudSettingsEl();
   } else if (S.setTab === 'sync') {
@@ -1391,7 +1401,10 @@ async function viewSettings() {
       hint('Bei mehreren aktivierten Zahlungsarten erscheint beim Verkaufsabschluss eine Auswahl. Kartenzahlungen werden nur als Zahlungsart vermerkt; es ist kein Kartenterminal angebunden.'),
       T('Rückgeldberechnung', 'change', 'Nach Abschließen eines Verkaufs wird der erhaltene Betrag eingegeben und das Rückgeld berechnet.'),
       T('Sofortverkauf', 'instant', 'Beim Auswählen eines Produkts wird der Verkauf sofort als Barverkauf abgeschlossen.'),
-      T('Fußleiste auf der Startseite ausblenden', 'hideFoot', 'Für den Betrieb mit geführtem Zugriff: Die Startseite zeigt dann nur Logo und Profile. In die Administration kommst du über das kleine Schloss oben rechts oder indem du das Logo zwei Sekunden festhältst, jeweils mit Admin-PIN. Gekoppelte weitere Geräte (z. B. Laptop) zeigen die Fußleiste immer.'),
+      T('Fußleiste auf der Startseite ausblenden', 'hideFoot', 'Für den Betrieb mit geführtem Zugriff: Die Startseite zeigt dann nur Logo und Profile. In die Administration kommst du über das Schloss unter den Profilen oder indem du das Logo zwei Sekunden festhältst, jeweils mit Team- oder Inhaber-Code. Gekoppelte weitere Geräte (z. B. Laptop) zeigen die Fußleiste immer.'),
+      h('div', { class: 'card' }, fToggle('Erfolgs-Animation nach jedem Verkauf', o.celebrate !== false, (v) => { o.celebrate = v; saveOps(); }),
+        h('button', { class: 'row tap', onclick: () => celebrate({ total: 2500, staff: (S.staff[0] || {}).name || '', staffId: (S.staff[0] || {}).id || '', type: 'sale', demoShow: true }) }, h('span', { class: 'grow' }, 'Animation jetzt ansehen'), h('span', { class: 'chev' }, '›'))),
+      hint('Nach jedem abgeschlossenen Verkauf erscheint auf der Startseite kurz eine kleine Erfolgs-Animation (Korbwurf, Jackpot oder Konfetti) mit einem Spruch. Sie verschwindet von selbst nach gut zwei Sekunden oder beim Antippen.'),
       T('Vollbild (Versuch)', 'fullscreen', 'Blendet beim nächsten Tippen die Leiste des iPads mit Uhrzeit und Akku aus, soweit das iPad das zulässt. Wenn es stört oder nicht funktioniert, hier wieder ausschalten.'),
       h('div', { class: 'sect-title' }, 'TAGESABSCHLUSS'),
       h('div', { class: 'card' }, fToggle('Nach dem Abschluss PDF zum Versenden anbieten', o.autoPdf, (v) => { o.autoPdf = v; saveOps(); }),

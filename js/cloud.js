@@ -45,12 +45,21 @@ const Cloud = (() => {
     busy = true; st.lastTry = Date.now();
     try {
       const k = fileTag();
-      await call('upload', { name: k + '-aktuell.json', daily: k + '-' + dISO(Date.now()) + '.json', content: await payload() });
+      const content = await payload();
+      await call('upload', { name: k + '-aktuell.json', daily: k + '-' + dISO(Date.now()) + '.json', content });
+      /* 1.9.8: Zu jedem Tagesabschluss eine eigene Datei „…-Tagesabschluss-JJJJ-MM-TT.json“. Klappt es nicht (kein Internet),
+         bleibt sie vorgemerkt und wird beim nächsten erfolgreichen Hochladen nachgeholt. */
+      for (const day of (st.closePending || []).slice()) {
+        await call('upload', { name: k + '-Tagesabschluss-' + day + '.json', content });
+        st.closePending = st.closePending.filter((x) => x !== day); st.lastClosingBackup = Date.now();
+      }
       st.dirty = false; st.lastUpload = Date.now(); st.lastError = '';
     } catch (e) { st.lastError = String(e.message || e); if (/nicht verbunden/.test(st.lastError)) st.connected = false; }
     busy = false; await save();
     return !st.lastError;
   }
+  /* Nach einem Tagesabschluss aufrufen: merkt die Sicherungsdatei für den abgeschlossenen Tag vor und lädt hoch. */
+  function closed(days) { if (!ready() || member()) return; st.closePending = Array.from(new Set((st.closePending || []).concat(days))); dirty(); }
   /* Nach jeder Änderung aufrufen: merkt vor und lädt kurz danach hoch */
   function dirty() { if (!ready() || member()) return; if (!st.dirty) st.dirtySince = Date.now(); st.dirty = true; save(); clearTimeout(timer); timer = setTimeout(() => sync(false), 4000); }
   /* Einmalige, benannte Sicherung (z. B. vor dem Einrichten des Geräte-Abgleichs). Liefert true bei Erfolg. */
@@ -90,7 +99,7 @@ const Cloud = (() => {
   window.addEventListener('online', () => sync(false));
   document.addEventListener('visibilitychange', () => { if (!document.hidden && ready()) { check().then(() => sync(false)); } });
   setInterval(() => sync(false), 5 * 60000);
-  return { call, snapshot, load, check, authUrl, sync, dirty, restoreList, restore, disconnect, warnings, alarm, ready, state: () => st };
+  return { call, closed, snapshot, load, check, authUrl, sync, dirty, restoreList, restore, disconnect, warnings, alarm, ready, state: () => st };
 })();
 
 /* Einstellungsseite */
@@ -114,9 +123,9 @@ async function cloudSettingsEl() {
   };
   return h('div', null,
     h('div', { class: 'card' }, kv('Status', 'verbunden'), kv('Google-Konto', st.email || '–'), kv('Ordner in Google Drive', 'Friseurmobil Kasse'),
-      kv('Letzte Sicherung', st.lastUpload ? dDate(st.lastUpload) + ' ' + dTime(st.lastUpload) : 'noch keine'), kv('Ungesicherte Änderungen', st.dirty ? 'ja – werden nachgeladen' : 'nein'), st.lastError && kv('Letzter Fehler', st.lastError)),
+      kv('Letzte Sicherung', st.lastUpload ? dDate(st.lastUpload) + ' ' + dTime(st.lastUpload) : 'noch keine'), kv('Ungesicherte Änderungen', st.dirty ? 'ja – werden nachgeladen' : 'nein'), (st.closePending || []).length ? kv('Tagesabschluss-Sicherung', 'vorgemerkt: ' + st.closePending.join(', ')) : kv('Tagesabschluss-Sicherung', st.lastClosingBackup ? 'zuletzt ' + dDate(st.lastClosingBackup) + ' ' + dTime(st.lastClosingBackup) : 'noch keine'), st.lastError && kv('Letzter Fehler', st.lastError)),
     h('button', { class: 'btn block', onclick: async () => { const ok = await Cloud.sync(true); render(); toast(ok ? 'In Google Drive gesichert' : 'Sicherung fehlgeschlagen'); } }, 'Jetzt sichern'),
     h('button', { class: 'btn outline block', onclick: restore }, 'Aus Google Drive wiederherstellen'),
-    hint('Nach jedem Verkauf, Storno und Tagesabschluss wird der aktuelle Stand automatisch hochgeladen, sobald das iPad online ist. Zusätzlich bleibt je Tag eine Kopie erhalten. Eigene Bildschirmschoner-Motive sind nicht enthalten.'),
+    hint('Nach jedem Verkauf, Storno und Tagesabschluss wird der aktuelle Stand automatisch hochgeladen, sobald das iPad online ist. Zusätzlich bleibt je Tag eine Kopie erhalten, und zu jedem Tagesabschluss gibt es eine eigene Datei „Tagesabschluss-Datum“. Eigene Bildschirmschoner-Motive sind nicht enthalten.'),
     h('button', { class: 'btn danger block', onclick: async () => { if (await confirmBox('Verbindung trennen?', 'Dieses iPad sichert dann nicht mehr in Google Drive. Die Dateien in Drive bleiben erhalten.', 'Trennen', true)) { await Cloud.disconnect(); render(); } } }, 'Verbindung trennen'));
 }
