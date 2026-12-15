@@ -125,11 +125,7 @@ async function unlockFull() {
   S.adminFull = true; toast('Inhaber-Zugang: alle Daten sichtbar'); render(); return true;
 }
 const needFull = (fn) => async () => { if (S.adminFull || await unlockFull()) fn(); };
-function teamBar() {
-  if (S.adminFull) return null;
-  return h('div', { class: 'teambar' }, h('span', null, icon('lock'), ' Teamzugang: Es werden nur die letzten ' + TEAM_DAYS + ' Tage angezeigt (ab ' + dDate(teamCutoff()) + ').'),
-    h('button', { class: 'link strong', onclick: unlockFull }, 'Inhaber-Code'));
-}
+function teamBar() { return null; } // 1.9.14: keine sichtbaren Hinweise auf Codes oder eingeschränkten Zugang (Wunsch Delil)
 /* Codes festlegen. Team- und Inhaber-Code müssen verschieden sein. */
 async function setCodeFlow(which) {
   const label = which === 'owner' ? 'Inhaber-Code' : 'Team-Code';
@@ -147,12 +143,9 @@ async function codesSettingsEl() {
   const row = (l, set, fn, sub) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', null, l), h('div', { class: 'muted small' }, sub)), h('span', { class: 'muted' }, set ? 'festgelegt' : 'nicht gesetzt'), h('button', { class: 'link', onclick: fn }, set ? 'Ändern' : 'Festlegen'));
   return h('div', null,
     h('div', { class: 'card' },
-      row('Team-Code', ap, () => setCodeFlow('admin'), 'Kennt das ganze Team. Öffnet die Administration mit den letzten ' + TEAM_DAYS + ' Tagen.'),
-      row('Inhaber-Code', op, () => setCodeFlow('owner'), 'Nur für dich. Zeigt alle Daten und alle Einstellungen.'),
-      op ? h('button', { class: 'row tap danger-text', onclick: async () => { if (await confirmBox('Inhaber-Code entfernen?', 'Dann öffnet der Team-Code wieder alles.', 'Entfernen', true)) { await DB.setSetting('ownerPin', ''); toast('Inhaber-Code entfernt'); render(); } } }, 'Inhaber-Code entfernen') : null),
-    hint('Beide Codes werden im selben Fenster eingegeben (Schloss auf der Startseite). Mit dem Team-Code sind Dashboard, Kalender, Berichte und Nachträge auf die letzten ' + TEAM_DAYS + ' Tage begrenzt; Sicherung, Finanzprüfung, Cloud-Sicherung, Geräte-Abgleich und Registrierkasse brauchen den Inhaber-Code.'),
-    hint('Wichtig: Gelöscht wird nichts. Alle Verkäufe bleiben vollständig auf dem iPad und in der Google-Drive-Sicherung, so wie es bei einer Kassen-Nachschau vom Finanzamt verlangt wird. Mit dem Inhaber-Code ist alles sofort sichtbar.'),
-    !op ? hint('Solange kein Inhaber-Code festgelegt ist, öffnet der Team-Code wie bisher alles.') : null);
+      row('Team-Code', ap, () => setCodeFlow('admin'), 'Letzte ' + TEAM_DAYS + ' Tage'),
+      row('Inhaber-Code', op, () => setCodeFlow('owner'), 'Alles'),
+      op ? h('button', { class: 'row tap danger-text', onclick: async () => { if (await confirmBox('Inhaber-Code entfernen?', 'Dann öffnet der Team-Code wieder alles.', 'Entfernen', true)) { await DB.setSetting('ownerPin', ''); toast('Inhaber-Code entfernt'); render(); } } }, 'Inhaber-Code entfernen') : null));
 }
 
 /* ---------- Systemhinweise ---------- */
@@ -373,8 +366,8 @@ viewAdmin = async function () {
       T('cal', 'c4', dDate(day) + '\nTagesabschluss\ndurchführen', doClosing),
       T('book', 'c5', 'Berichte', () => go('reports')),
       T('lock', 'c5', 'Freigaben', () => go('approvals'), req || (S.parked.length ? S.parked.length : 0)),
-      T('drive', 'c6', 'Sicherung', needFull(() => go('backup'))),
-      T('shield', 'c7', 'Finanzprüfung', needFull(() => go('audit'))),
+      S.adminFull ? T('drive', 'c6', 'Sicherung', () => go('backup')) : null,
+      S.adminFull ? T('shield', 'c7', 'Finanzprüfung', () => go('audit')) : null,
       T('gear', 'c8', 'Einstellungen' + (unseen ? '\n' + unseen + (unseen === 1 ? ' neuer Hinweis' : ' neue Hinweise') : ''), () => { if (unseen) S.setTab = 'hinweise'; go('settings'); }, unseen)),
     teamBar(),
     tabbar('admin'));
@@ -393,7 +386,7 @@ async function viewBackfill() {
   const who = S.staff.find((p) => p.id === B.staffId);
   const start = (lump) => {
     if (!B.day || B.day >= today) { toast('Bitte einen vergangenen Tag wählen'); return; }
-    if (!S.adminFull && B.day < dISO(teamCutoff())) { toast('Mit dem Team-Code nur die letzten ' + TEAM_DAYS + ' Tage. Für ältere Tage den Inhaber-Code eingeben.'); return; }
+    if (!S.adminFull && B.day < dISO(teamCutoff())) { toast('Für diesen Tag nicht möglich'); return; }
     if (S.staff.length && B.staffId && !who) { toast('Bitte einen Mitarbeiter wählen'); return; }
     let cents = 0;
     if (lump) { cents = Math.round(parseFloat(String(B.lump || '').replace(/[^0-9,.]/g, '').replace(',', '.')) * 100); if (!(cents > 0)) { toast('Bitte die Tagessumme eingeben'); return; } }
