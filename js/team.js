@@ -557,6 +557,8 @@ async function viewDashboard() {
   const delta = prevRev > 0 ? Math.round(100 * (rev - prevRev) / prevRev) : null;
   const byDay = {}; recs.forEach((r) => { const k = dISO(bizTs(r)); (byDay[k] || (byDay[k] = { rev: 0, n: 0 })); byDay[k].rev += r.total; if (r.type === 'sale') byDay[k].n++; });
   const shByDay = {}; SH.forEach((s) => { (shByDay[s.day] || (shByDay[s.day] = [])).push(s); });
+  // Nachgetragene Tage haben keine Anmeldung: Mitarbeiter mit Nachtrag bekommen trotzdem ihren Punkt im Kalender.
+  recs.forEach((r) => { if (!r.forDay || !r.staffId) return; const k = dISO(bizTs(r)), l = shByDay[k] || (shByDay[k] = []); if (!l.some((x) => x.staffId === r.staffId)) l.push({ staffId: r.staffId, name: r.staff, day: k, nachtrag: true }); });
   const openDay = (d) => { D.mode = 'tag'; D.ref = +d; render(); };
   const staffDot = (s) => { const p = S.staff.find((x) => x.id === s.staffId) || { name: s.name, color: COLORS[0] }; return avatarEl(p, 'dot'); };
   const kpi = (l, v, sub) => h('div', { class: 'kpi' }, h('label', null, l), h('strong', null, v), sub && h('small', { class: sub.cls || '' }, sub.t));
@@ -580,7 +582,7 @@ async function viewDashboard() {
   } else if (mode === 'woche') {
     body = [h('div', { class: 'week' }, WD.map((w, i) => { const x = addDays(a, i), k = dISO(+x), info = byDay[k] || { rev: 0, n: 0 }, sh = shByDay[k] || [];
       return h('button', { class: 'wday' + (i === 5 ? ' sa' : i === 6 ? ' so' : ''), onclick: () => openDay(x) }, h('label', null, w.slice(0, 2) + ' ' + pad2(x.getDate()) + '.' + pad2(x.getMonth() + 1) + '.'), h('strong', null, fmt(info.rev)), h('small', null, info.n + ' Verkäufe'),
-        h('div', { class: 'wstaff' }, sh.length ? sh.map((s) => h('div', null, staffDot(s), h('span', null, dTime(s.in) + '–' + (s.out ? dTime(s.out) : dTime(s.last) + '*')))) : h('em', null, 'niemand'))); })),
+        h('div', { class: 'wstaff' }, sh.length ? sh.map((s) => h('div', null, staffDot(s), h('span', null, s.nachtrag ? 'Nachtrag' : dTime(s.in) + '–' + (s.out ? dTime(s.out) : dTime(s.last) + '*')))) : h('em', null, 'niemand'))); })),
       h('div', { class: 'sect-title' }, 'UMSATZ NACH WOCHENTAG'), h('div', { class: 'card pad' }, barsEl(WD.map((w, i) => ({ label: w.slice(0, 2), v: (byDay[dISO(+addDays(a, i))] || { rev: 0 }).rev, on: () => openDay(addDays(a, i)) }))))];
   } else if (mode === 'jahr') {
     const months = MN.map((m, i) => { const x = new Date(a.getFullYear(), i, 1), y = new Date(a.getFullYear(), i + 1, 1); const l = recs.filter((r) => inR(r, x, y)); return { label: m.slice(0, 3), v: sum(l), n: cnt(l), on: () => { D.mode = 'monat'; D.ref = +x; render(); }, full: m }; });
