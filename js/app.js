@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.9.17';
+const APP_VERSION = '1.9.19';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -176,6 +176,8 @@ const currentStaff = () => S.staff.find((p) => p.id === S.user) || null;
 /* Geschäftstag eines Belegs: bei einem Nachtrag der nachgetragene Tag (12 Uhr), sonst der Buchungszeitpunkt.
    Der Beleg selbst behält immer die echte Buchungszeit (ts) und kommt in den nächsten Tagesabschluss. */
 const bizTs = (r) => (r && r.forDay ? +new Date(r.forDay + 'T12:00:00') : r.ts);
+/* Nachträge (forDay) sind eigene Korrektureinträge und gehören nie in einen Tagesabschluss. */
+const tillOpen = (recs) => recs.filter((r) => !r.forDay);
 function avatarEl(p, cls) {
   const a = h('span', { class: 'avatar ' + (cls || '') });
   if (p.img) a.style.backgroundImage = 'url(' + JSON.stringify(p.img) + ')';
@@ -680,7 +682,7 @@ function showReceipt(r, onChange) {
   close = modal(el, { size: 'medium' });
 }
 async function viewSales() {
-  const recs = (await DB.byIndex('receipts', 'closingId', 0)).sort((a, b) => b.id - a.id);
+  const recs = tillOpen(await DB.byIndex('receipts', 'closingId', 0)).sort((a, b) => b.id - a.id);
   const sum = recs.reduce((a, r) => a + r.total, 0);
   return h('div', { class: 'page' },
     h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => go('home') }, 'Fertig'), h('h2', null, 'Offene Verkäufe (noch kein Tagesabschluss)'), h('span', { class: 'bar-r' }, recs.length + ' Vorgänge · ' + fmt(sum))),
@@ -694,7 +696,7 @@ function recRow(r, onChange) {
 
 /* ---------- Administration ---------- */
 async function viewAdmin() {
-  const open = await DB.byIndex('receipts', 'closingId', 0);
+  const open = tillOpen(await DB.byIndex('receipts', 'closingId', 0));
   const day = open.length ? Math.min(...open.map((r) => r.ts)) : Date.now();
   const T = (ic, cls, label, fn) => h('button', { class: 'atile', onclick: fn }, h('span', { class: 'acirc ' + cls }, icon(ic)), h('span', { class: 'albl ' + cls }, label));
   return h('div', { class: 'admin' },
@@ -958,7 +960,7 @@ function openDays(recs) {
 /* Schließt genau einen Kalendertag ab. Jeder Tag bekommt seinen eigenen Abschluss mit eigener Nummer. */
 async function closeOneDay(key, auto) {
   return DB.closeDay((n, recs) => recs.length ? { id: n, nr: n, ts: Date.now(), dateTs: Math.min(...recs.map((r) => r.ts)), day: key, auto: !!auto, kasse: S.register.kasseId, count: recs.length, total: recs.reduce((a, r) => a + r.total, 0) } : null,
-    (all) => all.filter((r) => dayKey(r.ts) === key));
+    (all) => tillOpen(all).filter((r) => dayKey(r.ts) === key));
 }
 const canClose = () => !(typeof Sync !== 'undefined' && Sync.isMember());
 
@@ -974,7 +976,7 @@ async function autoClose(force) {
   try {
     // Hauptkasse: vorher den Geräte-Abgleich laufen lassen, damit Verkäufe anderer Geräte vom Vortag mit in den Abschluss kommen.
     if (typeof Sync !== 'undefined' && Sync.isMain()) { try { await Sync.run(); } catch (e) { /* Abschluss trotzdem */ } }
-    const days = openDays(await DB.byIndex('receipts', 'closingId', 0)).filter((d) => d.key < today);
+    const days = openDays(tillOpen(await DB.byIndex('receipts', 'closingId', 0))).filter((d) => d.key < today);
     for (const d of days) { const c = await closeOneDay(d.key, true); if (c) done.push(c); }
     autoCloseDay = today;
   } catch (e) { console.error('Automatischer Tagesabschluss fehlgeschlagen', e); }
@@ -991,7 +993,7 @@ setInterval(() => autoClose(false), 30000);
 
 async function doClosing() {
   if (!canClose()) return info('Nur an der Hauptkasse', 'Tagesabschlüsse werden an der Hauptkasse (iPad im Laden) gemacht. Sie erscheinen danach automatisch auf diesem Gerät.');
-  const days = openDays(await DB.byIndex('receipts', 'closingId', 0));
+  const days = openDays(tillOpen(await DB.byIndex('receipts', 'closingId', 0)));
   if (!days.length) return info('Kein offener Tag', 'Seit dem letzten Tagesabschluss gibt es keine Verkäufe.');
   const parkNote = S.parked.length ? '\n\nAchtung: ' + S.parked.length + ' geparkte Vorgänge sind noch offen und nicht im Abschluss enthalten.' : '';
   const ok = days.length === 1
@@ -1013,7 +1015,7 @@ async function viewReports() {
   const closings = (await DB.all('closings')).filter((c) => !cut || c.dateTs >= cut).sort((a, b) => b.id - a.id);
   const entries = [];
   if (S.repMode === 'tag') {
-    const open = recs.filter((r) => !r.closingId);
+    const open = recs.filter((r) => !r.closingId && !r.forDay);
     if (open.length) entries.push({ key: 'open', label: dDate(Math.min(...open.map((r) => r.ts))), right: 'offen', rep: { typ: 'Offen', title: 'Zwischenstand ' + dDate(Math.min(...open.map((r) => r.ts))), file: 'Zwischenstand_' + dDate(Date.now()), recs: open } });
     for (const c of closings) entries.push({ key: 'c' + c.id, label: dDate(c.dateTs), right: String(c.nr), rep: { typ: 'Tagesabschluss', nr: c.nr, closedAt: c.ts, auto: !!c.auto, title: 'Tagesabschluss ' + dDate(c.dateTs), file: 'Tagesabschluss_' + dDate(c.dateTs) + '_Nr' + c.nr, recs: recs.filter((r) => r.closingId === c.id) } });
   } else {
@@ -1303,7 +1305,7 @@ async function viewAudit() {
     const rows = [['Belegnummer', 'Datum', 'Uhrzeit', 'Typ', 'Bezug', 'Kasse', 'Tagesabschluss-Nr.', 'Brutto', 'Netto', 'USt.', 'Zahlarten', 'Gegeben', 'Rückgeld', 'Storniert durch', 'TSE signiert', 'TSE-Seriennr.', 'TSE-Transaktion', 'TSE-Signaturzähler', 'TSE-Start', 'TSE-Ende', 'TSE-Prüfwert', 'Notizen']];
     for (const r of pick()) {
       const t = r.tse || {};
-      rows.push([r.nr, dDate(r.ts), dTime(r.ts) + ':' + pad2(new Date(r.ts).getSeconds()), r.type === 'storno' ? 'Storno' : 'Verkauf', r.ref || '', r.kasse, r.closingId || 'offen', num(r.total), num(r.vatRows.reduce((a, v) => a + v.net, 0)), num(r.vatRows.reduce((a, v) => a + v.tax, 0)),
+      rows.push([r.nr, dDate(r.ts), dTime(r.ts) + ':' + pad2(new Date(r.ts).getSeconds()), r.type === 'storno' ? 'Storno' : 'Verkauf', r.ref || '', r.kasse, r.closingId || (r.forDay ? 'Nachtrag' : 'offen'), num(r.total), num(r.vatRows.reduce((a, v) => a + v.net, 0)), num(r.vatRows.reduce((a, v) => a + v.tax, 0)),
         r.payments.map((p) => p.method + ' ' + num(p.amount)).join(' | '), r.given == null ? '' : num(r.given), r.change == null ? '' : num(r.change), r.stornoBy || '', t.signed ? 'ja' : 'nein', t.serial || '', t.txNumber || '', t.signatureCounter || '', t.start ? new Date(t.start).toISOString() : '', t.end ? new Date(t.end).toISOString() : '', t.signature || '', (r.notes || []).join(' / ')]);
     }
     fileReady(name('Belege') + '.csv', csvBlob(rows));

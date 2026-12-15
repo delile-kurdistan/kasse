@@ -353,7 +353,7 @@ async function viewApprovals() {
 
 /* ---------- Administration (mit Dashboard und Freigaben) ---------- */
 viewAdmin = async function () {
-  const open = await DB.byIndex('receipts', 'closingId', 0);
+  const open = tillOpen(await DB.byIndex('receipts', 'closingId', 0));
   const day = open.length ? Math.min(...open.map((r) => r.ts)) : Date.now();
   const req = S.parked.filter((p) => p.delReq).length;
   const warns = await healthWarnings(await DB.all('receipts')), unseen = unseenWarns(warns).length;
