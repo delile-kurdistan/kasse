@@ -33,12 +33,12 @@ function myWeekEl(p, recs, sc) {
     h('div', { class: 'sect-title' }, 'MEINE STERNE'),
     h('div', { class: 'card pad' },
       h('div', { class: 'star-row' }, sc.stars ? h('span', { class: 'stars big' }, starsText(sc.stars)) : h('span', { class: 'muted' }, 'Noch kein Stern'),
-        h('span', { class: 'muted' }, sc.count + ' Kunden in 7 Tagen')),
+        h('span', { class: 'muted' }, sc.count + ' Kunden im ' + monthName())),
       sc.auto < 5 ? [h('div', { class: 'progress' }, h('i', { style: { width: Math.round(100 * inStep / step) + '%' } })),
         h('p', { class: 'wk-note' }, 'Noch ' + sc.next + (sc.next === 1 ? ' Kunde' : ' Kunden') + ' bis zum ' + (sc.auto + 1) + '. Stern.')]
         : h('p', { class: 'wk-note' }, 'Alle 5 Sterne verdient. Ganz stark!')),
-    hint('Je ' + step + ' Kunden in den letzten 7 Tagen gibt es einen Stern, höchstens 5. Die Sterne gelten immer für die letzten 7 Tage: Wer dranbleibt, behält sie.'),
-    S.staff.length > 1 ? [h('div', { class: 'sect-title' }, 'RANGLISTE · LETZTE 7 TAGE'),
+    hint('Je ' + step + ' Kunden im Monat gibt es einen Stern, höchstens 5. Gezählt wird vom 1. bis zum letzten Tag des Monats, am 1. geht es für alle wieder bei null los.'),
+    S.staff.length > 1 ? [h('div', { class: 'sect-title' }, 'RANGLISTE · ' + monthName().toUpperCase()),
       h('div', { class: 'card' }, ranks.map((x) => { const q = S.staff.find((y) => y.id === x.id) || {}; return h('div', { class: 'row' + (x.id === p.id ? ' me' : '') },
         h('span', { class: 'rk' }, x.rank ? (x.rank <= 3 ? ['🥇', '🥈', '🥉'][x.rank - 1] : x.rank + '.') : '–'), avatarEl(q, 'sm'), h('span', { class: 'grow' }, q.name || ''),
         h('span', { class: 'stars' }, starsText(x.stars)), h('span', { class: 'muted rk-n' }, x.count + (x.count === 1 ? ' Kunde' : ' Kunden'))); }))] : null);

@@ -58,12 +58,13 @@ const shiftMs = (sh) => Math.max(0, (sh.out || sh.last) - sh.in);
 async function afterSale() { const p = currentStaff(); if (p) await touchShift(p, false); }
 
 /* ---------- Sterne und Rangfolge (1.9.8) ----------
-   Jeder Stern wird verdient: Gezählt werden die Kunden (Verkäufe minus Stornos) der letzten 7 Tage, heute eingeschlossen.
-   Je S.ops.starStep Kunden (Vorgabe 8) gibt es einen Stern, höchstens 5. Rangfolge nach Kunden, bei Gleichstand nach Umsatz.
+   Jeder Stern wird verdient: Gezählt werden die Kunden (Verkäufe minus Stornos) des laufenden Kalendermonats (vom 1. bis zum Monatsende, seit 1.9.16).
+   Je S.ops.starStep Kunden (Vorgabe 30) gibt es einen Stern, höchstens 5. Rangfolge nach Kunden, bei Gleichstand nach Umsatz.
    Von Hand gesetzte Sterne (Einstellungen › Mitarbeiter) haben Vorrang. */
-const starStep = () => Math.max(1, (S.ops && S.ops.starStep) || 8);
+const starStep = () => { const v = S.ops && S.ops.starStep; return v >= 20 ? v : 30; }; // alte 7-Tage-Werte (5–12) gelten nicht mehr
+const monthName = () => MN[new Date().getMonth()];
 function staffScores(recs) {
-  const from = +startOfDay(addDays(new Date(), -6)), m = {};
+  const now = new Date(), from = +new Date(now.getFullYear(), now.getMonth(), 1), m = {};
   for (const r of recs) {
     if (bizTs(r) < from || !r.staffId) continue;
     const o = m[r.staffId] || (m[r.staffId] = { rev: 0, count: 0 });
@@ -121,8 +122,8 @@ async function openAdmin() {
 async function unlockFull() {
   if (S.adminFull) return true;
   const pin = await pinPad('Code eingeben'); if (pin == null) return false;
-  if (await codeLevel(pin) !== 'full') { toast('Das ist nicht der Inhaber-Code'); return false; }
-  S.adminFull = true; toast('Inhaber-Zugang: alle Daten sichtbar'); render(); return true;
+  if (await codeLevel(pin) !== 'full') { toast('Falscher Code'); return false; }
+  S.adminFull = true; render(); return true;
 }
 const needFull = (fn) => async () => { if (S.adminFull || await unlockFull()) fn(); };
 function teamBar() { return null; } // 1.9.14: keine sichtbaren Hinweise auf Codes oder eingeschränkten Zugang
@@ -239,7 +240,7 @@ async function viewProfile() {
     h('div', { class: 'bar' }, h('button', { class: 'link', onclick: () => { S.user = null; go('home'); } }, 'Fertig'), h('h2', null, 'Mein Profil'), h('button', { class: 'link strong', onclick: () => { S.cart = newCart(); S.group = 'root'; S.page = 0; go('sale'); } }, 'Zum Verkauf')),
     h('div', { class: 'page-body narrow' },
       h('div', { class: 'card pad center' }, avatarEl(p, 'lg'), h('h2', { class: 'pname-big' }, p.name), sc.stars ? h('div', { class: 'stars big' }, starsText(sc.stars)) : null,
-        h('p', { class: 'muted' }, (sc.rank ? 'Platz ' + sc.rank + ' von ' + S.staff.length + ' · ' : '') + sc.count + ' Kunden in den letzten 7 Tagen'),
+        h('p', { class: 'muted' }, (sc.rank ? 'Platz ' + sc.rank + ' von ' + S.staff.length + ' · ' : '') + sc.count + ' Kunden im ' + monthName()),
         h('div', { class: 'btnrow' },
           h('button', { class: 'link', onclick: async () => { const d = await pickImage(400); if (d) { p.img = d; await saveStaff(); render(); } } }, 'Profilbild ändern'),
           h('button', { class: 'link', onclick: async () => { const hsh = await setPinFlow(p.id, p.name); if (hsh) { p.pin = hsh; await saveStaff(); toast('PIN gespeichert'); render(); } } }, p.pin ? 'PIN ändern' : 'PIN festlegen'))),
