@@ -130,6 +130,18 @@ Deno.serve(async (req) => {
 
     if (route === "disconnect") { await db.from("kasse_devices").delete().eq("device_id", d.dev.device_id); return json({ ok: true }); }
 
+    /* ---------- Posteingang: einmalige, privat abgelegte Aufträge für die Kasse (z. B. Tageszettel-Nachträge) ----------
+       Die Daten liegen nur in der Tabelle kasse_inbox (nicht öffentlich lesbar) und gehen nur an Geräte desselben Kontos. */
+    if (route === "inbox") {
+      const { data } = await db.from("kasse_inbox").select("id,title,body").eq("sub", d.acc.sub).is("done_at", null).order("created_at");
+      return json({ items: data || [] });
+    }
+    if (route === "inbox-done") {
+      if (typeof b.id !== "string") return json({ error: "Ungültige Anfrage" }, 400);
+      await db.from("kasse_inbox").update({ done_at: new Date().toISOString(), done_by: d.dev.device_id, result: b.result ?? null }).eq("id", b.id).eq("sub", d.acc.sub).is("done_at", null);
+      return json({ ok: true });
+    }
+
     /* ---------- Geräte-Abgleich ---------- */
     if (route.startsWith("sync-") || route === "pair-create") {
       const sub = d.acc.sub, me = d.dev.device_id;

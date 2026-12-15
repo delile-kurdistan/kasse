@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.9.23';
+const APP_VERSION = '1.9.24';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -988,7 +988,7 @@ async function autoClose(force) {
   }
   return done.length;
 }
-document.addEventListener('visibilitychange', () => { if (!document.hidden) autoClose(true); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { autoClose(true); if (typeof bfInbox === 'function') setTimeout(bfInbox, 2000); } });
 setInterval(() => autoClose(false), 30000);
 
 async function doClosing() {
@@ -1439,6 +1439,7 @@ async function boot() {
     await restoreCart();
     appReady = true;
     setTimeout(() => autoClose(true), 1500);
+    setTimeout(() => { if (typeof bfInbox === 'function') bfInbox(); }, 4000);
   } catch (e) {
     console.error(e);
     $('#app').replaceChildren(h('div', { class: 'boot' }, 'Die Kasse konnte nicht gestartet werden: ' + (e.message || e)));

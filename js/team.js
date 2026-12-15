@@ -498,6 +498,33 @@ async function bfBook(todo) {
   return done;
 }
 
+/* Posteingang: Die Hauptkasse holt beim Öffnen privat abgelegte Tageszettel-Listen vom Vermittlungsdienst ab
+   und bucht sie wie die Tageszettel-Liste (gleiche Prüfung, gleicher Schutz vor Doppelbuchung). */
+async function bfInbox() {
+  try {
+    if (DB.demo || !canClose() || !S.register || typeof Cloud === 'undefined' || !Cloud.call) return;
+    const items = ((await Cloud.call('inbox')).items) || [];
+    for (const it of items) {
+      await bfStaffTokens();
+      const P = bfParse(it.body);
+      if (P.errors.length) {
+        const today = dISO(Date.now()), k = 'inbox-warned-' + it.id;
+        if (await DB.getSetting(k, '') === today) continue;
+        await DB.setSetting(k, today);
+        info(it.title + ' noch nicht nachgetragen', 'Folgendes passt nicht zur Kasse, deshalb wurde nichts gebucht:\n\n' + P.errors.join('\n'));
+        continue;
+      }
+      bfMarkExisting(P.groups, await DB.all('receipts'));
+      const todo = P.groups.filter((g) => g.on), skipped = P.groups.filter((g) => !g.on);
+      const n = await bfBook(todo), total = todo.reduce((t, g) => t + g.sum, 0);
+      await Cloud.call('inbox-done', { id: it.id, result: { n, total, skipped: skipped.map((g) => g.key) } });
+      Cloud.dirty();
+      info(it.title + ' nachgetragen', n + ' Belege über ' + fmt(total) + ' wurden als Nachtrag gebucht. Sie zählen im Dashboard beim jeweiligen Tag und Mitarbeiter, nicht im Tagesabschluss.' + (skipped.length ? '\n\nÜbersprungen, weil dort schon etwas gebucht war:\n' + skipped.map((g) => dDate(g.day + 'T12:00:00') + ' · ' + g.staffName + ' · ' + fmt(g.sum)).join('\n') : ''));
+      if (S.view === 'dashboard' || S.view === 'backfill') render();
+    }
+  } catch (e) { console.warn('Posteingang', e); }
+}
+
 async function viewBfImport() {
   if (!bfParse.tokens) await bfStaffTokens();
   const kv = (x, y) => h('div', { class: 'row' }, h('span', { class: 'grow' }, x), h('span', { class: 'muted' }, y));
