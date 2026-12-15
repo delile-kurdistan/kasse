@@ -498,6 +498,33 @@ async function bfBook(todo) {
   return done;
 }
 
+/* Einmalige Bereinigung: Wurde ein Tag erst von Hand nachgetragen und danach noch einmal über die Tageszettel-Liste,
+   steht er doppelt in der Kasse. Maßgeblich ist der Tageszettel: Haben die von Hand nachgetragenen Belege eines Tages
+   genau dieselben Beträge wie die aus der Liste, werden die von Hand nachgetragenen storniert (Storno-Belege, nichts
+   wird gelöscht). Läuft nur an der Hauptkasse und nur einmal. */
+async function bfDedupe() {
+  try {
+    if (DB.demo || !canClose() || !S.register) return;
+    if (await DB.getSetting('nachtrag-dedupe-1', null)) return;
+    const live = (await DB.all('receipts')).filter((r) => r.forDay && r.type === 'sale' && !r.stornoBy);
+    const days = {}; live.forEach((r) => { (days[r.forDay] || (days[r.forDay] = [])).push(r); });
+    const fixed = [];
+    for (const day of Object.keys(days).sort()) {
+      const fromList = days[day].filter((r) => (r.notes || []).includes('Nachtrag laut Tageszettel')), byHand = days[day].filter((r) => !(r.notes || []).includes('Nachtrag laut Tageszettel'));
+      const sig = (l) => l.map((r) => r.total).sort((x, y) => x - y).join(',');
+      if (!fromList.length || !byHand.length || sig(fromList) !== sig(byHand)) continue;
+      for (const r of byHand) await stornoReceipt(r);
+      fixed.push({ day, n: byHand.length, sum: byHand.reduce((t, r) => t + r.total, 0) });
+    }
+    await DB.setSetting('nachtrag-dedupe-1', { ts: Date.now(), fixed });
+    if (fixed.length) {
+      if (typeof Cloud !== 'undefined') Cloud.dirty();
+      info('Doppelte Nachträge bereinigt', fixed.map((f) => dDate(f.day + 'T12:00:00') + ': ' + f.n + ' doppelte Belege über ' + fmt(f.sum) + ' storniert').join('\n') + '\n\nDiese Tage waren zweimal nachgetragen. Jetzt gilt der Stand vom Tageszettel.');
+      if (S.view === 'dashboard') render();
+    }
+  } catch (e) { console.warn('Nachtrag-Bereinigung', e); }
+}
+
 async function viewBfImport() {
   if (!bfParse.tokens) await bfStaffTokens();
   const kv = (x, y) => h('div', { class: 'row' }, h('span', { class: 'grow' }, x), h('span', { class: 'muted' }, y));
@@ -551,7 +578,7 @@ async function viewDashboard() {
   const step = (n) => { const x = new Date(ref); if (mode === 'tag') x.setDate(x.getDate() + n); else if (mode === 'woche') x.setDate(x.getDate() + 7 * n); else if (mode === 'monat') x.setMonth(x.getMonth() + n, 1); else x.setFullYear(x.getFullYear() + n); D.ref = +x; render(); };
   const inR = (r, x, y) => bizTs(r) >= +x && bizTs(r) < +y;
   const cur = recs.filter((r) => inR(r, a, b)), prev = recs.filter((r) => inR(r, pa, a));
-  const sum = (l) => l.reduce((t, r) => t + r.total, 0), cnt = (l) => l.filter((r) => r.type === 'sale').length;
+  const sum = (l) => l.reduce((t, r) => t + r.total, 0), cnt = (l) => l.filter((r) => r.type === 'sale' && !r.stornoBy).length;
   const rev = sum(cur), prevRev = sum(prev), n = cnt(cur);
   const shifts = SH.filter((s) => s.day >= dISO(+a) && s.day < dISO(+b));
   const delta = prevRev > 0 ? Math.round(100 * (rev - prevRev) / prevRev) : null;
@@ -591,9 +618,9 @@ async function viewDashboard() {
     const hours = []; let lo = 24, hi = 0; const timed = cur.filter((r) => !r.forDay); timed.forEach((r) => { const x = new Date(r.ts).getHours(); lo = Math.min(lo, x); hi = Math.max(hi, x); });
     if (!timed.length) { lo = 9; hi = 18; } lo = Math.max(0, Math.min(lo, hi - 7)); hi = Math.min(23, Math.max(hi, lo + 7));
     for (let x = lo; x <= hi; x++) hours.push({ label: pad2(x), v: 0 }); timed.forEach((r) => { hours[new Date(r.ts).getHours() - lo].v += r.total; });
-    const st = {}; cur.forEach((r) => { const k = r.staff || 'Ohne Profil'; (st[k] || (st[k] = { n: 0, rev: 0 })); st[k].rev += r.total; if (r.type === 'sale') st[k].n++; });
+    const st = {}; cur.forEach((r) => { const k = r.staff || 'Ohne Profil'; (st[k] || (st[k] = { n: 0, rev: 0 })); st[k].rev += r.total; if (r.type === 'sale' && !r.stornoBy) st[k].n++; });
     const tr = (c, cls) => h('div', { class: 'trow ' + (cls || '') }, c.map((t, i) => h('span', { class: i ? 'num' : 'grow' }, t)));
-    const stRows = Object.keys(st).map((k) => ({ k, n: st[k].n, rev: st[k].rev })).sort((x, y) => y.rev - x.rev);
+    const stRows = Object.keys(st).map((k) => ({ k, n: st[k].n, rev: st[k].rev })).filter((x) => x.n || x.rev).sort((x, y) => y.rev - x.rev);
     body = [stRows.length ? [h('div', { class: 'sect-title' }, 'UMSATZ NACH MITARBEITER'), h('div', { class: 'card' }, tr(['Mitarbeiter', 'Verkäufe', 'Umsatz'], 'th'), stRows.map((x) => tr([x.k, String(x.n), fmt(x.rev)])))] : null,
       h('div', { class: 'sect-title' }, 'UMSATZ NACH UHRZEIT'), h('div', { class: 'card pad' }, barsEl(hours)),
       h('div', { class: 'sect-title' }, 'ANWESENHEIT'), h('div', { class: 'card' }, tr(['Mitarbeiter', 'Gekommen', 'Gegangen', 'Stunden', 'Umsatz'], 'th'),
