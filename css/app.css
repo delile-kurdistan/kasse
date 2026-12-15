@@ -710,3 +710,7 @@ html.bkwarn .dialog.pay { --p: min(0.0488vw, calc((100vh - 46px) * 0.000651)); m
 .newtag { flex: none; font-size: 11px; font-weight: 700; color: #fff; background: #ff3b30; border-radius: 8px; padding: 1px 7px; margin-top: 2px; }
 .home-lock, .home-lock:has(.dot) { opacity: 1; background: rgba(128,128,128,.1); color: rgba(60,60,67,.5); }
 body.skin .home-lock { color: rgba(255,255,255,.5); }
+/* 1.9.10: Logo und Profile immer genau mittig – unabhängig davon, welches Element zuletzt kommt
+   (die Designs geben den Profilen eigene Außenabstände, das hob die Zentrierung über margin:auto auf). */
+.home-main::before, .home-main::after { content: ''; flex: 1 0 0; }
+.home-main > :first-child { margin-top: 0; } .home-main > :last-child { margin-bottom: 0; }
