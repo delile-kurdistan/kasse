@@ -721,3 +721,6 @@ body.skin .home-lock { color: rgba(255,255,255,.5); }
 /* Nachtrag 1.9.12: alles noch ein paar Millimeter höher */
 .home-main::after { flex-grow: 3; }
 .home-lock { bottom: calc(env(safe-area-inset-bottom, 0px) + 12vh); }
+/* 1.9.16: Startseite insgesamt noch ein paar Millimeter höher (Größen unverändert) */
+.home-main::after { flex-grow: 5; }
+.home-lock { bottom: calc(env(safe-area-inset-bottom, 0px) + 15vh); }
