@@ -1,7 +1,7 @@
 /* Friseurmobil Kasse – Oberfläche und Abläufe (ohne Fremdbibliotheken) */
 'use strict';
 
-const APP_VERSION = '1.9.8';
+const APP_VERSION = '1.9.9';
 const SLOTS = 18; // 6 Spalten x 3 Zeilen
 const VAT_RATES = [0, 7, 19];
 const COLORS = ['#8e8e93', '#c0392b', '#d35400', '#b7950b', '#1e8449', '#117a65', '#2471a3', '#6c3483', '#a93260', '#34495e'];
@@ -1326,18 +1326,20 @@ async function viewAudit() {
 async function viewSettings() {
   const warns = typeof healthWarnings === 'function' ? await healthWarnings(await DB.all('receipts')) : [];
   const ownerOnly = ['cloud', 'sync', 'kasse']; // im Teamzugang (Team-Code) ausgeblendet
-  const tabs = [['hinweise', 'Hinweise' + (warns.length ? ' (' + warns.length + ')' : '')], ['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['codes', 'Zugangscodes'], ['design', 'Startseite'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['sync', 'Geräte-Abgleich'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['demo', 'Übungsmodus'], ['ueber', 'Über']]
+  const tabs = [['hinweise', 'Hinweise' + (S.unseenWarns ? ' (' + S.unseenWarns + ' neu)' : '')], ['beleg', 'Beleg'], ['staff', 'Mitarbeiter'], ['codes', 'Zugangscodes'], ['design', 'Startseite'], ['idle', 'Bildschirmschoner'], ['cloud', 'Cloud-Sicherung'], ['sync', 'Geräte-Abgleich'], ['kasse', 'Registrierkasse'], ['bedienung', 'Bedienung'], ['demo', 'Übungsmodus'], ['ueber', 'Über']]
     .filter((t) => S.adminFull !== false || !ownerOnly.includes(t[0]));
   if (!tabs.some((t) => t[0] === S.setTab)) S.setTab = 'hinweise';
   const saveCo = () => DB.setSetting('company', S.company);
   const saveOps = () => DB.setSetting('ops', S.ops);
   let detail, right = null;
   if (S.setTab === 'hinweise') {
+    const fresh = typeof unseenWarns === 'function' ? unseenWarns(warns) : warns;
+    if (typeof markWarnsSeen === 'function') markWarnsSeen(warns); // einmal angesehen = gelesen, der Punkt am Schloss verschwindet
     const alarm = warns.some((x) => x.startsWith('VORSICHT'));
     detail = h('div', null, warns.length
-      ? h('div', { class: 'card' }, warns.map((x) => h('div', { class: 'row warnrow' + (x.startsWith('VORSICHT') ? ' alarm' : '') }, icon('warn'), h('span', { class: 'grow' }, x))))
+      ? h('div', { class: 'card' }, warns.map((x) => h('div', { class: 'row warnrow' + (x.startsWith('VORSICHT') ? ' alarm' : '') }, icon('warn'), h('span', { class: 'grow' }, x), fresh.includes(x) ? h('span', { class: 'newtag' }, 'neu') : null)))
       : h('div', { class: 'card pad center' }, h('p', null, 'Alles in Ordnung. Keine Hinweise.')),
-      hint(alarm ? 'Rot markierte Hinweise bitte sofort prüfen. Auf der Startseite ist dann das Schloss rot.' : 'Hier sammelt die Kasse Hinweise zu Sicherung, Speicher und Einrichtung. Bei einem ernsten Problem wird das Schloss auf der Startseite rot.'));
+      hint((alarm ? 'Rot markierte Hinweise bitte bald prüfen. ' : '') + 'Neue Hinweise zeigt ein kleiner roter Punkt mit Zahl am Schloss auf der Startseite. Sobald du sie hier angesehen hast, verschwindet der Punkt. Ein Hinweis, der erledigt war und wiederkommt, zählt wieder als neu.'));
   } else if (S.setTab === 'codes') detail = await codesSettingsEl();
   else if (S.setTab === 'demo') detail = demoSettingsEl();
   else if (S.setTab === 'design') detail = themeSettingsEl();
@@ -1401,7 +1403,7 @@ async function viewSettings() {
       hint('Bei mehreren aktivierten Zahlungsarten erscheint beim Verkaufsabschluss eine Auswahl. Kartenzahlungen werden nur als Zahlungsart vermerkt; es ist kein Kartenterminal angebunden.'),
       T('Rückgeldberechnung', 'change', 'Nach Abschließen eines Verkaufs wird der erhaltene Betrag eingegeben und das Rückgeld berechnet.'),
       T('Sofortverkauf', 'instant', 'Beim Auswählen eines Produkts wird der Verkauf sofort als Barverkauf abgeschlossen.'),
-      T('Fußleiste auf der Startseite ausblenden', 'hideFoot', 'Für den Betrieb mit geführtem Zugriff: Die Startseite zeigt dann nur Logo und Profile. In die Administration kommst du über das Schloss unter den Profilen oder indem du das Logo zwei Sekunden festhältst, jeweils mit Team- oder Inhaber-Code. Gekoppelte weitere Geräte (z. B. Laptop) zeigen die Fußleiste immer.'),
+      T('Fußleiste auf der Startseite ausblenden', 'hideFoot', 'Für den Betrieb mit geführtem Zugriff: Die Startseite zeigt dann nur Logo und Profile. In die Administration kommst du über das Schloss unten in der Mitte oder indem du das Logo zwei Sekunden festhältst, jeweils mit Team- oder Inhaber-Code. Gekoppelte weitere Geräte (z. B. Laptop) zeigen die Fußleiste immer.'),
       h('div', { class: 'card' }, fToggle('Erfolgs-Animation nach jedem Verkauf', o.celebrate !== false, (v) => { o.celebrate = v; saveOps(); }),
         h('button', { class: 'row tap', onclick: () => celebrate({ total: 2500, staff: (S.staff[0] || {}).name || '', staffId: (S.staff[0] || {}).id || '', type: 'sale', demoShow: true }) }, h('span', { class: 'grow' }, 'Animation jetzt ansehen'), h('span', { class: 'chev' }, '›'))),
       hint('Nach jedem abgeschlossenen Verkauf erscheint auf der Startseite kurz eine kleine Erfolgs-Animation (Korbwurf, Jackpot oder Konfetti) mit einem Spruch. Sie verschwindet von selbst nach gut zwei Sekunden oder beim Antippen.'),
