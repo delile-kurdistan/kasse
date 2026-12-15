@@ -443,9 +443,10 @@ function bfParse(text) {
     if (cols.length !== 3 || !m) { errors.push('Zeile ' + (n + 1) + ' nicht verstanden: ' + line); return; }
     const y = m[3].length === 2 ? '20' + m[3] : m[3], day = y + '-' + pad2(+m[2]) + '-' + pad2(+m[1]);
     if (day >= today) { errors.push('Zeile ' + (n + 1) + ': ' + cols[0] + ' liegt nicht in der Vergangenheit.'); return; }
-    const who = bfNorm(cols[1]);
+    const tokn = cols[1].startsWith('@') ? cols[1].slice(1) : '';
+    const who = tokn ? '' : bfNorm(cols[1]);
     const kind = who === 'tagessumme' ? 'lump' : (who === 'produkte' || who === 'getränke' || who === 'produktegetränke') ? 'prod' : who === 'unbekannt' ? 'unknown' : 'staff';
-    const staff = kind === 'staff' ? S.staff.find((p) => bfNorm(p.name) === who) : null;
+    const staff = kind !== 'staff' ? null : tokn ? S.staff.find((p) => (bfParse.tokens || {})[p.id] === tokn) : S.staff.find((p) => bfNorm(p.name) === who);
     if (kind === 'staff' && !staff) { errors.push('Zeile ' + (n + 1) + ': Mitarbeiter „' + cols[1] + '“ gibt es in der Kasse nicht.'); return; }
     const amounts = cols[2].split(/\s+/).filter(Boolean).map(bfCents);
     if (!amounts.length || amounts.some((a) => !(a > 0))) { errors.push('Zeile ' + (n + 1) + ': Beträge nicht lesbar: ' + cols[2]); return; }
@@ -468,33 +469,49 @@ function bfParse(text) {
   }
   return { legend, groups, errors };
 }
+async function bfStaffTokens() {
+  const t = {};
+  for (const p of S.staff) t[p.id] = (await pinHash('staff', bfNorm(p.name))).slice(0, 10);
+  bfParse.tokens = t;
+}
+/* Für jede Gruppe zählen, was für diesen Tag und Mitarbeiter schon gebucht ist (Schutz vor Doppelbuchung). */
+function bfMarkExisting(groups, recs, force) {
+  groups.forEach((g) => {
+    g.key = g.day + '|' + g.kind + '|' + g.staffId;
+    g.existing = recs.filter((r) => dISO(bizTs(r)) === g.day && (g.kind === 'staff' ? r.staffId === g.staffId : g.kind === 'lump' || !r.staffId)).length;
+    g.on = !g.existing || !!(force && force[g.key]);
+  });
+}
+async function bfBook(todo) {
+  let done = 0;
+  try {
+    for (const g of todo) for (const x of g.carts) {
+      const c = calcCart(x.cart);
+      const rec = { ts: Date.now(), type: 'sale', kasse: S.register.kasseId, closingId: 0, staffId: g.staffId, staff: g.kind === 'staff' ? g.staffName : '',
+        lines: c.lines.map((l) => ({ pid: l.pid, name: l.name, qty: l.qty, price: l.price, vat: l.vat, base: l.base, discount: l.discount, discName: l.disc ? l.disc.name : '', saleShare: l.saleShare, gross: l.gross })),
+        saleDisc: x.cart.saleDisc ? { name: x.cart.saleDisc.name, amount: c.saleDiscount } : null,
+        notes: x.cart.notes.concat(['Nachtrag laut Tageszettel', 'Nachtrag für den ' + dDate(g.day + 'T12:00:00') + ' (gebucht am ' + dDate(Date.now()) + ')']),
+        total: c.total, vatRows: c.vatRows, payments: [{ method: 'Bar', amount: c.total }], given: null, change: null, tse: null, forDay: g.day };
+      await saveReceipt(rec); done++;
+    }
+  } catch (e) { e.done = done; throw e; }
+  return done;
+}
+
 async function viewBfImport() {
+  if (!bfParse.tokens) await bfStaffTokens();
   const kv = (x, y) => h('div', { class: 'row' }, h('span', { class: 'grow' }, x), h('span', { class: 'muted' }, y));
   const I = S.bfi || (S.bfi = { text: '', force: {} });
   const P = bfParse(I.text);
   const recs = await DB.all('receipts');
-  P.groups.forEach((g, i) => {
-    g.key = g.day + '|' + g.kind + '|' + g.staffId;
-    g.existing = recs.filter((r) => dISO(bizTs(r)) === g.day && (g.kind === 'staff' ? r.staffId === g.staffId : g.kind === 'lump' || !r.staffId)).length;
-    g.on = !g.existing || !!I.force[g.key];
-  });
+  bfMarkExisting(P.groups, recs, I.force);
   const todo = P.groups.filter((g) => g.on), nRec = todo.reduce((t, g) => t + g.amounts.length, 0), total = todo.reduce((t, g) => t + g.sum, 0);
   const book = async () => {
     if (P.errors.length) { info('Bitte erst korrigieren', P.errors.join('\n')); return; }
     if (!nRec) { toast('Nichts zu buchen'); return; }
     if (!await ask('Tageszettel buchen?', nRec + ' Belege über zusammen ' + fmt(total) + ' werden als Nachtrag gebucht (Zahlart Bar, heutige Uhrzeit, Vermerk „Nachtrag laut Tageszettel“).', [{ label: 'Jetzt buchen', value: true, cls: 'strong' }, { label: 'Abbrechen', value: false }])) return;
     let done = 0;
-    try {
-      for (const g of todo) for (const x of g.carts) {
-        const c = calcCart(x.cart);
-        const rec = { ts: Date.now(), type: 'sale', kasse: S.register.kasseId, closingId: 0, staffId: g.staffId, staff: g.kind === 'staff' ? g.staffName : '',
-          lines: c.lines.map((l) => ({ pid: l.pid, name: l.name, qty: l.qty, price: l.price, vat: l.vat, base: l.base, discount: l.discount, discName: l.disc ? l.disc.name : '', saleShare: l.saleShare, gross: l.gross })),
-          saleDisc: x.cart.saleDisc ? { name: x.cart.saleDisc.name, amount: c.saleDiscount } : null,
-          notes: x.cart.notes.concat(['Nachtrag laut Tageszettel', 'Nachtrag für den ' + dDate(g.day + 'T12:00:00') + ' (gebucht am ' + dDate(Date.now()) + ')']),
-          total: c.total, vatRows: c.vatRows, payments: [{ method: 'Bar', amount: c.total }], given: null, change: null, tse: null, forDay: g.day };
-        await saveReceipt(rec); done++;
-      }
-    } catch (e) { info('Fehler beim Buchen', done + ' von ' + nRec + ' Belegen wurden gebucht, dann trat ein Fehler auf: ' + (e.message || e) + '\n\nBitte NICHT einfach nochmal buchen: Die schon gebuchten Tage werden beim nächsten Prüfen als „schon gebucht“ angezeigt und übersprungen.'); render(); return; }
+    try { done = await bfBook(todo); } catch (e) { info('Fehler beim Buchen', (e.done || 0) + ' von ' + nRec + ' Belegen wurden gebucht, dann trat ein Fehler auf: ' + (e.message || e) + '\n\nBitte NICHT einfach nochmal buchen: Die schon gebuchten Tage werden beim nächsten Prüfen als „schon gebucht“ angezeigt und übersprungen.'); render(); return; }
     I.force = {}; toast(done + ' Belege nachgetragen · ' + fmt(total)); render();
   };
   const ta = h('textarea', { class: 'bfi-text', rows: 7, placeholder: 'Liste hier einfügen', value: I.text });
