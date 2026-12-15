@@ -591,7 +591,9 @@ async function viewDashboard() {
     for (let x = lo; x <= hi; x++) hours.push({ label: pad2(x), v: 0 }); timed.forEach((r) => { hours[new Date(r.ts).getHours() - lo].v += r.total; });
     const st = {}; cur.forEach((r) => { const k = r.staff || 'Ohne Profil'; (st[k] || (st[k] = { n: 0, rev: 0 })); st[k].rev += r.total; if (r.type === 'sale') st[k].n++; });
     const tr = (c, cls) => h('div', { class: 'trow ' + (cls || '') }, c.map((t, i) => h('span', { class: i ? 'num' : 'grow' }, t)));
-    body = [h('div', { class: 'sect-title' }, 'UMSATZ NACH UHRZEIT'), h('div', { class: 'card pad' }, barsEl(hours)),
+    const stRows = Object.keys(st).map((k) => ({ k, n: st[k].n, rev: st[k].rev })).sort((x, y) => y.rev - x.rev);
+    body = [stRows.length ? [h('div', { class: 'sect-title' }, 'UMSATZ NACH MITARBEITER'), h('div', { class: 'card' }, tr(['Mitarbeiter', 'Verkäufe', 'Umsatz'], 'th'), stRows.map((x) => tr([x.k, String(x.n), fmt(x.rev)])))] : null,
+      h('div', { class: 'sect-title' }, 'UMSATZ NACH UHRZEIT'), h('div', { class: 'card pad' }, barsEl(hours)),
       h('div', { class: 'sect-title' }, 'ANWESENHEIT'), h('div', { class: 'card' }, tr(['Mitarbeiter', 'Gekommen', 'Gegangen', 'Stunden', 'Umsatz'], 'th'),
         shifts.length ? shifts.map((s) => tr([s.name, dTime(s.in), s.out ? dTime(s.out) : dTime(s.last) + '*', hm(shiftMs(s)), fmt((st[s.name] || { rev: 0 }).rev)])) : h('p', { class: 'empty' }, 'Keine Anmeldung an diesem Tag.')),
       shifts.some((s) => !s.out) ? hint('* kein Feierabend eingetragen: Ende = letzte Aktivität an der Kasse.') : null,
