@@ -716,3 +716,8 @@ body.skin .home-lock { color: rgba(255,255,255,.5); }
 .home-main > :first-child { margin-top: 0; } .home-main > :last-child { margin-bottom: 0; }
 /* 1.9.11: Inhalt optisch etwas über der Mitte: oben ein Teil Luft, unten zwei Teile. */
 .home-main::after { flex-grow: 2; }
+/* 1.9.12: Schloss höher, etwa mittig zwischen Profilen und unterem Rand */
+.home-lock { bottom: calc(env(safe-area-inset-bottom, 0px) + 10vh); }
+/* Nachtrag 1.9.12: alles noch ein paar Millimeter höher */
+.home-main::after { flex-grow: 3; }
+.home-lock { bottom: calc(env(safe-area-inset-bottom, 0px) + 12vh); }
